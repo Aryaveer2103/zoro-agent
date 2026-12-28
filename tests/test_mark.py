@@ -134,8 +134,12 @@ def test_detached_marks_are_released(page):
       }
       ZoroMark.mountAll();
     }""")
-    session.send("HeapProfiler.collectGarbage")
-    assert page.evaluate("old.every(ref => ref.deref() === undefined)")
+    for _ in range(30):  # The browser may need more than one round; a real leak never goes away.
+        session.send("HeapProfiler.collectGarbage")
+        if page.evaluate("old.every(ref => ref.deref() === undefined)"):
+            break
+        page.wait_for_timeout(100)
+    assert page.evaluate("old.filter(ref => ref.deref() !== undefined).length") == 0
     session.detach()
 
 
