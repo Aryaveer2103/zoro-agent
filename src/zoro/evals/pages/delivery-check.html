@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Delivery schedule</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Delivery schedule</h1>
+  <p id="result">Press the button to look it up.</p>
+  <button id="check">Check the delivery schedule</button>
+</main>
+<script>
+  // The answer arrives from a slow API call (the server delays it by 800 ms) after the click.
+  document.getElementById('check').addEventListener('click', () => {
+    document.getElementById('result').textContent = 'Checking…';
+    fetch('/api/next-delivery').then(response => response.json()).then(data => {
+      document.getElementById('result').textContent = 'Next delivery: ' + data.date + '.';
+    });
+  });
+</script>
+</body>
+</html>

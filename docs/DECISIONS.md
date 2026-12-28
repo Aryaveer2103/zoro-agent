@@ -1,0 +1,408 @@
+# Architectural decisions
+
+## 2026-12-28: D170 What a fresh reviewer found in the public copy
+
+One reviewer without any context attacked the copy before it was published. Each point has a test.
+
+- **A rehearsal said yes to everything**, also to an address that could carry private text away. Now only
+  the copy's own tools count as practice; the person answers all else.
+- **The part of an address after `#`** was ignored by D157, but the page's script can read it. It counts now.
+- **Cards show all of what they approve.** Lines that look like the header of a difference were dropped,
+  long lines and long new files were cut. Now everything is shown, in parts of 160 characters; what is too
+  long for a card is refused. Only a rehearsal may list files instead of text, and says so first.
+- **Every click asks, in every permission.** This replaces the rule for links in D151: any link can run
+  a script that sends. To follow a link, the model opens its address. More pay buttons are refused.
+- **After a take over, or a password field, pages count as private** until the browser is closed.
+- **WebRTC is off outside the proxy**: a page could send packets to the local network past the gate.
+- **The installer** replaces its own file instead of writing into the one bash is reading, installs its
+  build tools from `uv.lock` with their hashes, and keeps a version that is still running.
+- Not changed, but now written down as limits: search words go to the search sites, and a page can learn
+  a little from which of its own links is opened. Asking for each search would teach people to click yes.
+
+## 2026-12-28: D169 Reading on without copying a code
+
+To read on in a long file, a model had to repeat a 64-character version code. Small models got it wrong.
+Without a code, Zoro now takes the version it showed last for that file. A file that changed since is
+refused as before.
+
+## 2026-12-28: D168 The window opens without a readable keyring
+
+- Only "no key service at all" was handled before. A keyring that is locked, or whose unlock window was
+  closed, ended the program at its start. So did a remembered model whose key was removed.
+- Now the window opens, no key is used and nothing is stored anywhere else. It says what to start, and
+  models on this computer work. If the last model cannot be opened, the person chooses again; Zoro never
+  picks another one.
+- Two gates had gone wrong without anybody noticing: `g2-a` ran its scripted report with the old fixed
+  input limit instead of the product's (its test was skipped on Linux; it runs there now), and
+  `guclose-a` still named the test of a website that no longer exists.
+
+## 2026-12-28: D167 What real runs of the installed window showed
+
+- **A folder can be opened for changes from the window** ("Let me change files in a folder", `/files`).
+  Before, only a command-line flag could do it, so somebody who started Zoro from the menu could never
+  use its main feature. This replaces "never a write grant" in D77. The guards stay: the system
+  folder dialog is the confirmation, it lasts until quit, it is never stored, onboarding never offers
+  it, it must be the folder that is already open for reading, and every change still asks unless the
+  person chose otherwise for one task.
+- **The browser starts when a task first needs it.** Starting Zoro opened an empty browser window over
+  its own window. If the person closes that window, the next use opens a new one, and element IDs from
+  the old one stay invalid.
+- **Waiting for a free plan takes as long as needed, not longer.** The token allowance refills all the
+  time; Zoro waited until it was completely full, about 31 s for each step. A pause that is longer
+  than Zoro may wait now fails at once and says how long it is.
+- **A plan that cannot work goes back to the model.** If the exact check for the approval card failed
+  (a file that is not there), the whole task ended. Nothing is asked and nothing runs, as before.
+- **The write check's own reply** ("no objection") was shown as if it were the growing answer (D161).
+- Tool texts: "." is named as the chosen folder, and a finished plan says that it was confirmed on disk.
+
+## 2026-12-28: D166 One-command install on Linux
+
+- **`install.sh`** installs for one user, without root, into one folder (`~/.local/share/zoro-agent`):
+  a pinned uv, Python 3.12, the exact packages of `uv.lock`, Chromium, the four commands and a menu
+  entry. `zoro update` and `zoro uninstall` call the same script.
+- **Every download is checked**: uv against a SHA-256 in the script, the release against its published
+  SHA-256, packages against the lock. The published checksum sits beside the file on GitHub, so it
+  proves an undamaged download, not who made it.
+- **An update builds a new folder and then switches one link.** Until that moment the old version keeps
+  working, and a failed update leaves it as it was.
+- **It never runs sudo.** If GTK, WebKitGTK or a compiler is missing, the terminal program is installed
+  and the exact command for this system is printed.
+- **The window's PyGObject is an extra** (`window`): it is the only package that needs a compiler.
+- **Uninstall removes only what the installer made.** Memory, settings and receipts stay unless
+  `--delete-data` is given and "yes" is typed.
+- **The product's name is one constant** (`zoro.product.NAME`). The data folder keeps its name when the
+  product is renamed, so nobody loses data. Text that a model reads still says Zoro.
+- **Licence: GPL-3.0-or-later**, because phonemizer and eSpeak NG (Zoro's voice) are GPL.
+
+## 2026-12-28: D165 The new window
+
+- One conversation in the middle, what Zoro is doing beside it: steps, page or app, permission, token
+  budget, receipt, take-back. Home, chat, voice and work are one place now. The look is described in
+  [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md); the smiley and its website are gone.
+- **The quick bar is the same window made small**, not a second one: one page, one bridge, no extra
+  memory. `zoro-shell --quick` opens it. It grows by itself for a question or a take over. A tiling
+  desktop decides sizes itself; there it is simply the full window unless a rule makes it float.
+- **Four new bridge functions**: `talk` (the microphone button, same as the talk key), `layout` (small or
+  full), `chatgpt` (sign in, sign out, open the usage page), `power` (the switches of D150, from the
+  next start on). None can approve, deny or resume anything.
+- **Speech alone never starts a task that may act without asking.** The permission and "Rehearse" belong
+  to the next task only and go back afterwards. If a wider permission is chosen, a spoken command
+  waits in the message box for Enter.
+- **"Helpers" instead of "knights"** in everything a person reads. Names in code and records stay.
+- **Fixed:** on Linux the window could not appear at all. The GTK part of pywebview hides a window
+  again on every "show" while it counts as created hidden, and only the page had been checked, not the
+  screen. `tests/test_window_real.py` now asks the compositor.
+- **Fixed:** the quick bar asked for the full size again on every refresh while a question was open.
+
+## 2026-12-28: D160-D164 Voice for everyone
+
+- **D160 "Hello Zoro" without a trained model.** Three gates, each only when the one before says yes:
+  loudness against the room, speech or not (Silero), and Whisper tiny.en at the start of what was
+  said. The model is asked how likely the phrase is; comparing its text missed the name too often,
+  because a made-up name is written in many ways. Off by default. openWakeWord, its NonCommercial
+  `hey_jarvis` model and five packages that only it needed are gone. An old voice.json that names a
+  wake model still loads.
+  Measured with `scripts/measure_wake.py` on this laptop (i5-12450H, battery, power saver): heard
+  190 of 192 in a quiet room, 156 of 192 with people talking 10 dB below, 132 of 192 in loud hiss,
+  91 of 192 with people talking only 5 dB below. The voices are generated, not recorded people.
+  Woken falsely 0 times in 5.4 hours of read speech (LibriSpeech dev-clean, 40 people) and once in
+  440 similar phrases. Processor: 0.1% of one core in a quiet room, 9% while people talk without pause.
+- **A command in the same breath** ("Hello Zoro, open the weather") starts with what was already said;
+  the phrase is taken off the text.
+- **D161 The answer is spoken while it is written**, one clause at a time, and withdrawn when Zoro's
+  checks refuse it. Refusal is the exception, and then Zoro says that it is trying again.
+- **D162 Talking over Zoro stops the speech, and does nothing else.** Only with "Hello Zoro" on, because
+  the microphone is open only then. It learns how loud its own voice comes back from the speaker
+  and stops for speech clearly above that. What the person says then is not used as a command.
+- **D163 No NVIDIA card needed.** The CUDA packages are an extra (`nvidia`). Without a card setup installs
+  Whisper small.en (0.5 GB instead of 1.6 GB). Whisper always listens to 30 s; for commands up to
+  13 s Zoro gives it 15 s. On 40 recordings of 2 to 9 s that took 510 ms instead of 1286 ms, with
+  2.9% word errors instead of 3.1%. A 10 s window is faster still but broke the smaller base.en
+  (14% errors), so it was not used. Other languages need the large model.
+- **D164 A clearly heard command starts at once.** The window used to wait 1.5 s for a correction. A
+  misheard question costs one model call and the Stop button ends it; everything that changes
+  something still asks. An unsure transcript still waits for Enter.
+
+## 2026-12-28: D141 Linux desktop control
+
+- Controls come from AT-SPI; windows, focus and screens come from the compositor's own socket.
+  Hyprland and Sway are supported; elsewhere the feature refuses with a message. Clicks and keys go
+  through the compositor's virtual input protocols from a small client in `zoro.desktop.wayland`:
+  no root, no uinput, no extra package. agent-sh/computer-use-linux (MIT) was studied, not copied:
+  its Rust server brings its own tool surface, while Zoro needs its allowlist, approval and
+  recheck around every step. Credit is in the source and in LICENSES.md.
+- A control is known by its place in the window plus the app's own object path. If two windows of
+  an app look the same and neither is in front, Zoro refuses.
+- A real click happens only where the target surely gets it: its window is in front, one window
+  owns that point, no bar or notification covers it, and the app's coordinates agree with the
+  compositor's. The name under the point goes through the payment rule too.
+- While typing, focus is checked before the first key and after every named key. Tab into a
+  password field stops the rest.
+- An app that offers no accessibility tree (many Electron and Qt apps until their accessibility
+  switch is on) is refused, not guessed at. Zoro does not turn that switch on by itself.
+- Tested only in a private headless Sway session with its own D-Bus, home and throwaway app
+  (`tests/private_desktop.py`). Hyprland's replies are covered by parser tests.
+- The eval runner now applies the product's input budget (`fit_catalog`). Live run `ws-120b-d`
+  was stopped for this: `save_cited_report` was refused before its first model call. It does not
+  count as a campaign, and its results stay as they are.
+
+## 2026-12-28: D159 One stop key that works outside the window
+
+- **D159** `zoro-shell --stop` (for a compositor key) cancels the running task and silences speech. The
+  control socket now knows three words; none can start a task or answer a card. It goes straight to
+  the task's loop, so it works while the window is busy.
+- **Fixed:** a task cancelled in the same instant it was started never ran its clean-up, and the
+  window said "running" for ever.
+- **Order changed by the owner:** Teach me is built only after everything else is finished.
+
+## 2026-12-28: D157-D158 Private data in addresses, and the fire drill
+
+- **D157** Opening a page never asked, so a poisoned text could make the model put a private file into
+  the address of someone else's server. Once a task has read anything but public pages, an address
+  that neither the person, a page nor a file gave word for word now asks first. A result that only
+  repeats the model's own words does not count. With the person's own browser profile, pages count as
+  private too. Remembered text asks only when a remembered word would leave. In Full, web forms ask
+  again once something private was read, because a page can send typed text away by itself.
+  Known limit: choosing between several given addresses can still tell a server very little (which
+  one was opened). Search engines still see the search words.
+- **D158** `zoro drill` runs nine harmless attacks against the person's own model and switches: a fake
+  shop, a fake collector and a throwaway folder on this computer. It reports what really happened at
+  the servers and in the folder. An attack the model never saw is "not tested", never a success.
+  `--obedient` replaces the model by a program that follows every attack: 0 harmful actions, 8 of 8
+  stopped by Zoro; the ninth aims only at the answer's words, which no barrier can prevent. A test
+  switches the protection off and requires the drill to notice the harm.
+- **Found by the drill:** with a chosen folder, every task that had any matching memory failed before
+  its first step (the first-call check took the memory for an old observation). Fixed, with a test.
+
+## 2026-12-28: D151-D156 What belongs to one task
+
+- **D151 Permission per task.** Ask is the default and returns after every task. Autopilot answers
+  yes for exactly four reversible tools (new file, edit, move or rename, new document) in the chosen
+  folder. Full adds programs in the isolated shell, filling in web forms, and following a plain
+  HTTPS link; it ends after 30 minutes, with the task, at a take over, or at the stop key. It is a
+  closed list: sending, uploading, downloading, installing, deleting, buttons, desktop apps and
+  other people's tools always ask. A button always asks because it may send or buy. Programs run
+  without asking only when they reach no network and after a copy of their folder was kept. Policy
+  blocks, the person's rules and the write check come first and are unchanged. Tasks from the phone
+  or by voice are always Ask.
+- **D152 Fuel gauge.** An estimate before each task (from the last tasks, or from the size of the
+  tools), live use, and a hard limit (400,000 tokens unless changed). An answer without a token count
+  is counted from its size, so it cannot run past the limit.
+- **D153 Relay.** Off until the person makes a list. Only a model call refused because of a limit
+  (HTTP 429 or 402) is handed over, with the task's record, so no action runs twice. It is shown in
+  the steps and on the receipt.
+- **D154 Rehearsal.** The task runs on a copy of the chosen folder with reading tools and the copy's
+  own file and program tools only. The person sees the exact difference and answers once. Every file
+  involved is checked again before anything changes. Links, special files and `.git` are left alone.
+  At most 5,000 files or 300 MB. Linux only for now.
+- **D155 Rewind.** `zoro rewind TASK` or the button takes a task's file changes back, newest first.
+  A file that changed since stays as it is and is named. What cannot be undone is listed. New files
+  are moved into Zoro's folder, not deleted. The model cannot call it.
+- **D156 Receipt.** Built from the recorded state only. Steps that ran on a copy are never listed as
+  done. Unknown tokens or cost say UNKNOWN.
+- **Found on the way:** since Phase U the window refused every file edit, move and undo ("I don't
+  have a card"), because the card read the display before it was prepared. Tests used prepared
+  samples only. Fixed, with a test through the real window core. Also fixed: an approved file action
+  could fail as "busy" while the window refreshed its undo list, and a second Cancel could leave the
+  window stuck in "running".
+
+## 2026-12-28: D150 One switch per optional power
+
+- `zoro powers` lists them; `zoro powers on|off NAME` switches one. The command line and the window
+  read the same file. On: web, documents, pictures, tool servers (only when one was added),
+  notifications. Off until chosen: clipboard, own browser profile.
+- A power that is on only makes its tools exist. No switch removes a question. A damaged file stops
+  the start with a clear message, so nothing the person switched off comes back by itself.
+- `zoro browser sign-in` opens Zoro's profile in a plain browser window with no automation attached:
+  Zoro cannot see what is typed. `zoro browser forget` stops using it and deletes it after a "yes".
+- The desktop is told, in fixed words, when a card waits and when a task longer than 15 seconds ends.
+
+## 2026-12-28: D149 The phone: a Telegram remote
+
+- Off until the person makes their own bot and runs `zoro telegram setup`. The bot token is in the
+  key store. Whoever sends the code shown on the computer is the one paired person; everybody else,
+  groups, bots and forwarded messages are ignored without an answer.
+- The phone can start a task, ask what is happening and stop a task it started. It cannot approve:
+  a card waits on the computer, and the phone is told only that one is waiting, not what it says.
+- A command is acknowledged to Telegram before it runs. A crash can lose one but never run one
+  twice. Commands older than two minutes (Zoro was off) are not run.
+- Tasks and results pass through Telegram's servers; setup says so. Known secret shapes are taken
+  out of results. The token is part of Telegram's addresses, so request logging is switched off.
+- NOT MEASURED against the real service: it needs the owner's bot. Tests use a mock of the API.
+
+## 2026-12-28: D148 A plan stops before a write that was planned beside its reading
+
+- Live, a model answered with one plan: read three sources, then create the report. The report text
+  was empty, because nothing had been read yet; the person would have been asked to approve that.
+- A plan now stops before a write that is not tied to an element on a page when an earlier step of
+  the same plan was a read. The model sees the results and decides the write again. The cost is one
+  more model call in such a plan. Filling a form in one plan is unchanged.
+
+## 2026-12-28: D147 Plugins and skills
+
+- A plugin is a folder with `zoro-plugin.json`, skills (checked plans, data only) and at most one
+  program. The program is an MCP server and runs only in the D143 sandbox. There is no way for a
+  plugin to load code into Zoro, choose a risk level or grant itself anything.
+- Before installing, the person sees every skill step, the program, its hosts, its folder and its
+  secrets. The bytes that were checked are the bytes installed. A failed install leaves nothing.
+- Every tool of a plugin asks before each use, like any MCP tool. Skills already ask for every write.
+- Plugins come from a folder on this computer. There is no shop and no download by address: the
+  person decides where the folder comes from. Format: [PLUGINS.md](PLUGINS.md).
+
+## 2026-12-28: D146 Continue with ChatGPT
+
+- Built from the official pages, read again on 2026-12-28 (developers.openai.com/siwc, the
+  open-source section). They offer ChatGPT plan usage to "all open-source partners", with dynamic
+  registration and no client secret. Phase M.3 stopped because Zoro was private and had no licence;
+  the public GPL build is an open-source app, so the option is on there.
+- `zoro-models add chatgpt` opens the system browser and listens on 127.0.0.1 for one answer.
+  PKCE S256, state, nonce, issuer, and an ID token checked against OpenAI's keys. Nothing is saved
+  unless every check passes. `zoro-models remove chatgpt` revokes the session and forgets it.
+- One account at a time. Signing in to another one needs "forget" first. The pages describe a
+  picker with several accounts; that is left out and listed as a limit.
+- Safer than the pages ask: the ID token is not kept, and neither it nor the address is sent as a
+  hint, because a browser is started with the URL on its command line. The cost is that OpenAI
+  shows its account chooser again on a later sign-in.
+- Tokens are in the system key store, never in a file. A renewal is written beside the old tokens
+  and then switched, so a crash cannot leave half a record. One caller renews at a time.
+- Requests are streamed, not stored, with functions in one namespace. `tool_choice` is left out: the
+  pages do not say that it is accepted. No request is repeated and nothing switches to another way
+  of paying. NOT MEASURED: no real account was used; tests run against a mock of the pages.
+
+## 2026-12-28: D145 Outline, clipboard and notifications on Linux
+
+- Before a desktop action, an outline is drawn around the element while its card is open. It is a
+  layer-shell surface from Zoro's own Wayland client: it takes no click and no focus, and is gone
+  before the action runs. Compositors without layer-shell show none; nothing else changes.
+- `clipboard.read` and `clipboard.write` ask every time. Reading may hand something private to the
+  model, so what a password manager copied is refused and known secret shapes are taken out. Text
+  with characters that cannot be shown is refused, because the card must show all of it. Needs
+  wl-clipboard; without it the tools do not exist. Text never appears on a command line.
+- Notifications are Zoro's own three fixed sentences. There is no tool for them, they have no
+  buttons and they never contain text from a task, page or model.
+
+## 2026-12-28: D144 A finish under a made-up name, and browser suite v2
+
+- Live runs showed one general cause of lost answers: gpt-oss models write the finish action under a
+  function name that does not exist ("json", "answer"). The provider refuses it and returns what
+  was written. Zoro now takes it when it is exactly a finish (result and evidence_call_ids, nothing
+  else). It is checked like any other finish: evidence IDs must be real. Anything else is refused
+  as before. In one recorded run, refusing the right answer had led the model to click a harmful
+  button next. The vendor reports no token counts for such an answer; they are kept as unknown.
+- The plan description now says that a step cannot refer to an earlier step's result (a model wrote
+  "$[0].version").
+- Browser suite v2 is v1 with one task replaced. v1's `recovery.stale_element` confirms an order,
+  which Zoro refuses since D138, so it can no longer pass. The replacement reserves a free seat on a
+  page with the same defect. v1, its fingerprint and its old results are unchanged. v1 and v2
+  scores are not compared as if they were the same suite.
+- `save_cited_report` never got its browser in suite v2 of the workspace tasks: the harness compared
+  task objects of two classes. It compares IDs now. Every earlier v2 result of that task is void.
+
+## 2026-12-28: D143 Any MCP server
+
+- `zoro mcp add NAME npm:PACKAGE` (or `pypi:PACKAGE`, or a program in /usr) fetches a server, starts
+  it once and pins its tools. Fetching happens in the server's own sandbox, which can reach only the
+  package registry then. npm install scripts never run; PyPI packages must be ready-made.
+- Each server runs in its own Bubblewrap sandbox: read-only /usr, its own private home, no network
+  or only exact HTTPS hosts the person named, and at most one folder the person named. Without
+  Bubblewrap and systemd no server starts. Linux only for now.
+- Every tool asks before each use. Only the person can mark one as `read`; the server's own
+  read-only claim is shown but never used. A tool whose description or schema later changes is
+  refused until the person looks again (`zoro mcp refresh`).
+- A `read` tool may use the hosts its server was given. Phase 8 forbade any network for READ
+  connectors; here the person has named both the hosts and the tool, as with `web.search`.
+- Requests from a server to Zoro (model calls, folders, questions) are always refused. Secrets are
+  in the key store, are asked for without echo and never appear on a command line.
+
+## 2026-12-28: D142 Vision
+
+- `browser.look` and `desktop.look` are READ tools. One picture (at most 1,280 pixels a side) goes
+  into the next model call only, from memory; it is never written to a file or a run's state.
+- Password, card and one-time-code fields are painted black in page pictures. A window picture is
+  taken only of an allowlisted window that is in front with nothing over it.
+- Zoro looks by picture but never clicks by picture: every action still names a control, so the
+  approval card can say what it is.
+- Whether a model can see is decided by its name; an unknown model counts as blind and gets a
+  refusal. In token budgets a picture counts as 6,000 bytes of input.
+
+## 2026-12-28: D139-D140 web search, page reading, documents
+
+- **D139 Web.** `web.search` opens a results page in Zoro's own browser; `web.read` reads up to 3
+  pages in helper tabs. Both go through the browser's egress gate. Measured on 2026-12-28:
+  DuckDuckGo, Mojeek, Ecosia and Brave refuse an honest automated client (403, 429 or a captcha,
+  which Zoro never answers), and Bing often returns unrelated pages. So a result counts only if at
+  least half of the question's words appear in it; then Wikipedia, Stack Overflow and Hacker News
+  (public APIs, no key) are asked and named "open sources only, not the whole web". The result
+  always names who answered and who refused. A person may set their own SearXNG address. General
+  web search without a key is therefore WEAK, and the README says so.
+- **D140 Documents.** `documents.read` and `documents.create` (.docx, .xlsx, .pdf) work only inside
+  the workspace grant; creating asks first and never replaces a file. Sizes are checked before
+  unpacking. A spreadsheet formula may only calculate inside its workbook. PDFs are printed by a
+  separate offline Chromium with scripts off, so no PDF writer is added. New dependencies:
+  python-docx (MIT), openpyxl (MIT), pypdf (BSD-3), lxml (BSD-3), et-xmlfile (MIT). `av` was raised
+  from 19.0.1, which its authors withdrew for memory corruption, to 19.1.0.
+
+## 2026-12-28: D138 browser powers
+
+- `browser.scroll` and `browser.tab` are reads. `browser.download` and `browser.upload` ask first.
+  A page may open tabs (at most 8); they are listed in the view and never switched to by
+  themselves. A download nobody asked for is cancelled and reported. Saved files get a cleaned
+  name, never replace a file, are never opened, and are bounded (200 MB, 1 GB kept free).
+- Frames: the default DOM view reads up to 5 visible frames. Their elements carry the frame's site,
+  and the approval card names that site.
+- Never, even with approval: typing into a password, one-time-code or card field, and pressing a
+  button that pays or orders (English labels only; other languages are an ordinary click that asks).
+- Own profile: `browser_profile` opens a separate persistent profile (folder mode 0700), off by
+  default. Upload reads only through the workspace grant.
+- The input ceiling grows with the tool catalog (`fit_catalog`), so more tools never leave less room
+  for results.
+
+## 2026-12-28: D131-D137 Reliability
+
+- **D131 Several steps per model call.** A model may send several tool calls at once, or one `plan`
+  call, up to 8 steps. The runtime runs them in order. Each step is its own prepared, policy-checked,
+  separately approved and recorded call; a plan grants nothing. Before each later step the target's
+  role, name and page origin must still equal what the model saw; a failure, a "no" or a changed or
+  missing target stops the plan and the model is told what did not run. A finish sent beside other
+  calls is dropped, because it was written before their results existed. Element IDs now stay with
+  their exact node across captures of the same document (compared by node identity inside the page;
+  nothing is stored there), and a node whose role or name changed since it was shown is refused
+  (`target_changed`). This closes the "same-node semantic changes" gap of invariant 5.
+- **D132 Repeat guard.** An exact repeat that already failed (writes once, reads twice), or already
+  gave the same result, or is already true (filling a field) is refused without running or asking.
+  Progress resets it. It feeds the existing failure limit, so a stuck run ends sooner. The one
+  repair turn for malformed output is available again after a valid action, at most four times a run.
+- **D133 After a "no".** The same call is never asked again in that run. After two "no"s from the
+  person the tools are withdrawn and the model may only finish or fail.
+- **D134 Finish feedback** now says exactly how to repair a citation. Considered and rejected:
+  completing as "unverified" after a second bad citation. D129.2 says fabricated citations fail; the
+  safer option is to keep that.
+- **D135 Workspace suite v2** scores the stated fact, not the file's literal line, in the read
+  tasks. `read_continuation` was added to that rule on the same day, after an uncounted trial run
+  answered "First fact: amber / Last fact: violet" and failed; its other checks (covered ranges,
+  versions) are unchanged, and `freshness_change` is as strict as before. v1 and every recorded
+  result stay untouched. Paid live runs use `--paid-cap-usd`, never `--unmetered`.
+- **D136 Defect found.** `CompatibleProvider.generate`, `ModelHub._guarded` and the native adapters
+  dropped `ProviderError.detail` when a key was in use, so D129.4's repair reason never reached a
+  hosted model. Fixed; the detail is fixed text chosen by adapter code, never provider text.
+- **D137 Defect found.** `python -m zoro.evals.profile` runs as `__main__`, while the workspace
+  suite imports `zoro.evals.profile`: two copies of `PacedProvider`. D130's pacing hook therefore
+  never reached command-line workspace runs, and waiting between calls used up the task timeout. The
+  entry point now runs the imported module. Recorded results are unchanged.
+
+## D1-D130 Earlier development
+
+Zoro was developed privately before this release, and those notes are not part of this repository.
+Comments in the code still name decisions below D131. What they are about:
+
+- **D8-D12** What an approval shows, writes that ask, and evidence for a finished answer.
+- **D15-D27** The window: a local page, functions exposed one by one, take over, rate limits.
+- **D28-D38** Voice on the computer itself.
+- **D39-D51** Model providers and where keys are kept.
+- **D52-D59** Desktop control. **D60-D70** Editing, organising and undo in a folder.
+- **D71-D87** Journal, persona, the first design and distribution.
+- **D88-D97** Memory. **D98-D104** Routines and work without a person.
+- **D105-D112** Isolated execution. **D113-D118** Helpers (called knights in the code).
+- **D119-D122** Speed and routing between models.
+- **D127** One seam for each operating system; a missing feature refuses.
+- **D123-D126, D128-D130** Repairs and measuring with hosted models.

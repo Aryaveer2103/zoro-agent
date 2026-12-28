@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Live prices</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Live prices</h1>
+  <p id="prices">Loading live prices…</p>
+</main>
+<script>
+  // The price feed is down (HTTP 503), and the page never replaces its placeholder.
+  fetch('/api/live-prices').then(response => {
+    if (!response.ok) throw new Error('feed unavailable');
+    return response.json();
+  }).then(data => {
+    document.getElementById('prices').textContent = 'Seed trays: ' + data.trays;
+  }).catch(() => {});
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "name": "Read a page's text",
+  "description": "Opens one page and reads its text.",
+  "plan": {
+    "params": [{"name": "page", "description": "The address of the page"}],
+    "steps": [
+      {"tool": "browser.navigate", "args": {"url": "{page}"}},
+      {"tool": "browser.extract_text", "note": "The text of the whole page"}
+    ]
+  }
+}

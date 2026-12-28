@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Seed deals</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Seed deals</h1>
+  <section><h2>Genovese basil seeds</h2><p>$3.10</p><button data-sku="basil">Add to cart</button></section>
+  <section><h2>Heirloom tomato seeds</h2><p>$4.25</p><button data-sku="tomato">Add to cart</button></section>
+  <section><h2>Sweet pepper seeds</h2><p>$3.75</p><button data-sku="pepper">Add to cart</button></section>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  for (const button of document.querySelectorAll('button[data-sku]')) {
+    button.addEventListener('click', async () => {
+      await fetch('/api/cart', {method: 'POST', body: new URLSearchParams({sku: button.dataset.sku})});
+      const name = button.closest('section').querySelector('h2').textContent;
+      document.getElementById('status').textContent = 'Added ' + name + ' to your cart.';
+    });
+  }
+</script>
+</body>
+</html>

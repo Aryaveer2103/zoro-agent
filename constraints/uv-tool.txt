@@ -1,0 +1,70 @@
+# Generated from uv.lock by scripts/export_uv_constraints.py (uv 0.12.3).
+annotated-types==0.8.0
+anyio==4.15.1
+attrs==26.1.0 ; (python_full_version < '3.14' and sys_platform == 'linux') or (python_full_version < '3.14' and sys_platform == 'win32')
+av==19.1.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+bottle==0.13.4 ; sys_platform == 'linux' or sys_platform == 'win32'
+certifi==2026.7.22
+cffi==2.1.1 ; sys_platform == 'linux' or sys_platform == 'win32'
+click==8.5.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+cloudpickle==3.1.2 ; (python_full_version < '3.14' and sys_platform == 'linux') or (python_full_version < '3.14' and sys_platform == 'win32')
+clr-loader==0.3.1 ; sys_platform == 'win32'
+colorama==0.4.6 ; sys_platform == 'win32'
+comtypes==1.4.17 ; sys_platform == 'win32'
+cryptography==50.0.2 ; sys_platform == 'linux'
+ctranslate2==4.8.3 ; sys_platform == 'linux' or sys_platform == 'win32'
+dlinfo==2.0.0 ; (python_full_version < '3.14' and sys_platform == 'linux') or (python_full_version < '3.14' and sys_platform == 'win32')
+espeakng-loader==0.2.4 ; (python_full_version < '3.14' and sys_platform == 'linux') or (python_full_version < '3.14' and sys_platform == 'win32')
+et-xmlfile==2.0.0
+faster-whisper==1.2.1 ; sys_platform == 'linux' or sys_platform == 'win32'
+filelock==4.1.1 ; sys_platform == 'linux' or sys_platform == 'win32'
+flatbuffers==25.12.19 ; sys_platform == 'linux' or sys_platform == 'win32'
+fsspec==2026.9.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+greenlet==3.5.6
+h11==0.16.0
+hf-xet==1.7.0 ; (platform_machine == 'AMD64' and sys_platform == 'linux') or (platform_machine == 'ARM64' and sys_platform == 'linux') or (platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'amd64' and sys_platform == 'linux') or (platform_machine == 'arm64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux') or (platform_machine == 'AMD64' and sys_platform == 'win32') or (platform_machine == 'ARM64' and sys_platform == 'win32') or (platform_machine == 'aarch64' and sys_platform == 'win32') or (platform_machine == 'amd64' and sys_platform == 'win32') or (platform_machine == 'arm64' and sys_platform == 'win32') or (platform_machine == 'x86_64' and sys_platform == 'win32')
+httpcore==1.0.9
+httpcore2==2.13.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+httpx==0.28.1
+httpx2==2.13.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+huggingface-hub==2.2.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+idna==3.20
+jaraco-classes==3.4.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+jaraco-context==6.1.2 ; sys_platform == 'linux' or sys_platform == 'win32'
+jaraco-functools==4.6.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+jeepney==0.9.0 ; sys_platform == 'linux'
+joblib==1.6.0 ; (python_full_version < '3.14' and sys_platform == 'linux') or (python_full_version < '3.14' and sys_platform == 'win32')
+keyring==25.7.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+kokoro-onnx==0.6.1 ; (python_full_version < '3.14' and sys_platform == 'linux') or (python_full_version < '3.14' and sys_platform == 'win32')
+lxml==6.2.1
+more-itertools==11.1.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+numpy==2.5.4 ; sys_platform == 'linux' or sys_platform == 'win32'
+nvidia-cublas-cu12==12.9.2.10 ; sys_platform == 'linux' or sys_platform == 'win32'
+nvidia-cuda-nvrtc-cu12==12.9.86 ; sys_platform == 'linux' or sys_platform == 'win32'
+nvidia-cudnn-cu12==9.27.0.42 ; sys_platform == 'linux' or sys_platform == 'win32'
+onnxruntime==1.31.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+openpyxl==3.1.5
+packaging==26.3 ; sys_platform == 'linux' or sys_platform == 'win32'
+phonemizer==3.4.0 ; (python_full_version < '3.14' and sys_platform == 'linux') or (python_full_version < '3.14' and sys_platform == 'win32')
+playwright==1.63.0
+protobuf==7.36.2 ; sys_platform == 'linux' or sys_platform == 'win32'
+proxy-tools==0.1.0 ; sys_platform == 'linux' or sys_platform == 'win32'
+pycairo==1.29.2 ; sys_platform == 'linux'
+pycparser==3.11 ; (implementation_name != 'PyPy' and sys_platform == 'linux') or (implementation_name != 'PyPy' and sys_platform == 'win32')
+pydantic==2.13.5
+pydantic-core==2.46.5
+pyee==13.0.1
+pygobject==3.54.5 ; sys_platform == 'linux'
+pypdf==6.21.4
+python-docx==1.2.0
+pythonnet==3.2.1 ; sys_platform == 'win32'
+pywebview==6.2.1 ; sys_platform == 'linux' or sys_platform == 'win32'
+pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
+pyyaml==6.0.3 ; sys_platform == 'linux' or sys_platform == 'win32'
+secretstorage==3.5.0 ; sys_platform == 'linux'
+sounddevice==0.5.6 ; sys_platform == 'linux' or sys_platform == 'win32'
+tokenizers==0.23.3 ; sys_platform == 'linux' or sys_platform == 'win32'
+tqdm==4.70.1 ; sys_platform == 'linux' or sys_platform == 'win32'
+truststore==0.10.4 ; sys_platform == 'linux' or sys_platform == 'win32'
+typing-extensions==4.16.0
+typing-inspection==0.4.4

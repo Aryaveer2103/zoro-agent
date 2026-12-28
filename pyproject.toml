@@ -1,0 +1,158 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "zoro-agent"
+version = "1.0.0a1"
+description = "A computer assistant that asks before it changes anything, shows its work and can undo it"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: GTK",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
+]
+license-files = ["LICENSE", "src/zoro/shell/ui/fonts/OFL-*.txt"]
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.11,<3",
+    "httpx>=0.28,<1",
+    # MM2: Windows Credential Manager only; imported on first credential operation.
+    "keyring>=25,<26; sys_platform == 'win32'",
+    # D127 L1a: Linux keys go only to the Secret Service (SecretStorage over D-Bus).
+    "keyring>=25,<26; sys_platform == 'linux'",
+    "playwright>=1.51,<2",
+    # Phase 3 shell window (D18); imported only by zoro.shell.
+    "pywebview>=6.2.1,<7; sys_platform == 'win32'",
+    # D127 L2: the Linux window is pywebview's GTK backend over the system WebKitGTK 4.1.
+    "pywebview>=6.2.1,<7; sys_platform == 'linux'",
+    "jeepney>=0.9,<0.10; sys_platform == 'linux'",
+    # Phase 4 voice (D28); imported only inside the zoro.voice engine classes.
+    "faster-whisper>=1.2.1,<2; sys_platform == 'win32'",
+    "kokoro-onnx>=0.6.1,<0.7; sys_platform == 'win32' and python_version < '3.14'",
+    "sounddevice>=0.5.6,<0.6; sys_platform == 'win32'",
+    # D127 L3: the same voice engines on Linux (PortAudio reaches PipeWire).
+    "faster-whisper>=1.2.1,<2; sys_platform == 'linux'",
+    "kokoro-onnx>=0.6.1,<0.7; sys_platform == 'linux' and python_version < '3.14'",
+    "sounddevice>=0.5.6,<0.6; sys_platform == 'linux'",
+    # Phase 5 desktop (D53): UI Automation COM client; imported only on the zoro-uia thread.
+    "comtypes>=1.4.17,<1.5 ; sys_platform == 'win32'",
+    "python-docx>=1.2,<2",
+    "openpyxl>=3.1.5,<4",
+    "pypdf>=6,<7",
+]
+
+[project.optional-dependencies]
+# The Linux window and desktop control. PyGObject is compiled on the person's computer against its
+# GTK, so it is asked for separately: everything else installs without a compiler.
+window = ["PyGObject>=3.52,<3.55; sys_platform == 'linux'"]
+jev = ["typesafe-sdk>=0.7.1,<0.8"]
+# D163: faster speech recognition on an NVIDIA card. About 1.4 GB under NVIDIA's own licence, so
+# only for people who ask for it; everything works on the CPU without it.
+nvidia = [
+    "nvidia-cublas-cu12>=12.9,<13; sys_platform == 'win32' or sys_platform == 'linux'",
+    "nvidia-cudnn-cu12>=9.10,<10; sys_platform == 'win32' or sys_platform == 'linux'",
+]
+
+[dependency-groups]
+# What builds Zoro itself, PyGObject, pycairo and proxy-tools. Here so that uv.lock has their hashes (D170).
+build = ["hatchling==1.27.0", "setuptools>=80,<90", "meson-python>=0.18,<1", "meson>=1.8,<2", "ninja>=1.12,<2"]
+dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12", "mypy>=1.15"]
+
+[project.scripts]
+zoro = "zoro.cli:main"
+zoro-decisions = "zoro.intelligence.decision.evaluate:main"
+zoro-eval = "zoro.evals.cli:main"
+zoro-shell = "zoro.shell.app:main"
+zoro-models = "zoro.intelligence.generative.models_cli:main"
+zoro-voice-setup = "zoro.voice.models:main"
+zoro-voice-eval = "zoro.voice.evaluate:main"
+
+[project.gui-scripts]
+# U.3 (D81): the installed app, without a console window; downloads Chromium on first use.
+zoro-app = "zoro.launch:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/zoro"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-m 'not browser and not live and not windows_gui and not windows_audio and not voice_models and not windows_desktop and not installer and not linux_keyring and not linux_gui'"
+markers = [
+    "installer: installs into a temporary profile (network, minutes); run explicitly",
+    "browser: local Chromium integration",
+    "live: explicitly enabled external API test",
+    "windows_gui: opens a real Edge WebView2 window (Windows desktop session)",
+    "windows_audio: uses the real microphone or speaker (Windows)",
+    "voice_models: loads the real speech models (run zoro-voice-setup first)",
+    "windows_desktop: drives real desktop UI through UI Automation (Windows desktop session)",
+    "linux_keyring: reads/writes a throwaway entry in the real Secret Service (Linux session)",
+    "linux_gui: opens a real WebKitGTK window (Linux desktop session)",
+    "linux_desktop: drives a throwaway app in a private headless desktop (sway, own D-Bus)",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+# D38: the console guard runs before the first third-party import, so those imports follow code.
+"src/zoro/voice/loader.py" = ["E402"]
+"src/zoro/voice/evaluate.py" = ["E402"]
+"tests/measure_voice.py" = ["E402"]
+"tests/make_voice_fixtures.py" = ["E402"]
+"tests/test_voice_real.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src/zoro"]
+
+[[tool.mypy.overrides]]
+# Jev stays optional. When installed, its actual annotations are still checked.
+module = ["typesafe_sdk", "typesafe_sdk.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# pywebview is installed on Windows only (D18); elsewhere the shell is not importable.
+module = ["webview", "webview.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The voice engines are installed on Windows only (D28) and imported inside zoro.voice classes.
+module = [
+    "numpy", "numpy.*", "sounddevice", "faster_whisper", "faster_whisper.*", "ctranslate2",
+    "kokoro_onnx", "kokoro_onnx.*", "onnxruntime",
+    "onnxruntime.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["keyring", "keyring.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Phase 5 (D53): comtypes ships no type information; it is imported only in zoro.desktop.uia.
+module = ["comtypes", "comtypes.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# D145: jeepney ships no type information; imported only in zoro.notify, on Linux.
+module = ["jeepney", "jeepney.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# D140: openpyxl ships no type information.
+module = ["openpyxl", "openpyxl.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# D141: GObject introspection has no type information; imported only in zoro.desktop.atspi.
+module = ["gi", "gi.*"]
+ignore_missing_imports = true

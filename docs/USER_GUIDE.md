@@ -1,0 +1,135 @@
+# User guide
+
+## Start
+
+1. Install Zoro ([README](../README.md#install-linux-64-bit-intel-or-amd)) and open it from the menu or
+   with `zoro-shell`.
+2. Choose a model. A key goes straight into your keyring (GNOME Keyring, KWallet or another Secret
+   Service). Zoro never writes it to a file. In a terminal: `zoro-models add groq`.
+3. Type a task. `/` shows the commands and Ctrl+K shows all actions.
+
+## Let Zoro work with files
+
+Type `/files` (or use the button on the right) and choose **one folder**. The choice lasts until you quit
+Zoro. `/folder` gives reading only. From a terminal: `zoro-shell --workspace-write-root ~/Downloads`.
+
+Before a change you see every move and every edit. **Enter alone does nothing.** Click "Go ahead" or
+press Ctrl+Enter. Esc says no.
+
+Undo: the link under the answer, `/undo`, or `zoro rewind TASK_ID`. If you changed a file yourself since,
+Zoro refuses to overwrite it and says so.
+
+## Permission for one task
+
+| | Files in your folder | Web forms | Isolated shell | Desktop apps |
+| --- | --- | --- | --- | --- |
+| **Asks first** (default) | asks | asks | asks | asks |
+| **Files on its own** | does it, you can rewind | asks | asks | asks |
+| **Files, shell and forms** | does it, you can rewind | fills them in; every click asks | does it | asks |
+
+The choice goes back to "Asks first" when the task ends; the widest one also ends by itself after a while. In all three,
+Zoro never types passwords, codes or card numbers, and refuses buttons whose words say that they pay or
+order. It knows the usual words in English and a few other languages, so read a click before you approve it. If you chose a wider permission, a spoken command waits for you to press Enter.
+
+**Rehearse** does the file work on a copy, then shows the exact difference and asks once. If the difference
+is too long to show, it says so and lists the files. On the copy Zoro may also run programs, in its sandbox
+and without a network; your folder is not in there. Anything that is not the copy still asks.
+
+If you sign in to a site in Zoro's browser, press **Take over** first. From then on Zoro treats what its
+pages show as private, and asks before an address could carry it away.
+
+## Voice
+
+Run `zoro-voice-setup` once (about 700 MB). With an NVIDIA card, or with `--large`, it gets the bigger
+model too: 1.8 GB in all. Speech is recognised
+and spoken on your computer; nothing is sent anywhere.
+
+- Click the microphone, or bind a key (below), and speak.
+- Turn on "Hello Zoro" in Settings to start without a key. The microphone is then always open on your
+  computer, and nothing is kept.
+- Talking, or the stop key, stops the speech.
+
+## Keys
+
+Wayland lets no program take a global key. Bind them in your desktop. For Hyprland:
+
+```
+bind = CTRL ALT, Z, exec, ~/.local/bin/zoro-shell --toggle
+bind = CTRL ALT, SPACE, exec, ~/.local/bin/zoro-shell --quick
+bind = CTRL ALT, V, exec, ~/.local/bin/zoro-shell --voice
+bind = CTRL ALT, BackSpace, exec, ~/.local/bin/zoro-shell --stop
+```
+
+No key can approve anything.
+
+## Apps on your desktop
+
+Settings, "Apps Zoro may use": write down each app and what Zoro may do there. It works on Hyprland and
+Sway and starts at the next start of Zoro. Install `grim` if Zoro should also look at pictures of an
+allowed window.
+
+## Switches
+
+```bash
+zoro powers                     # what is on
+zoro powers on clipboard        # what you copied, asks each time
+zoro powers on own_browser      # a browser profile that you sign in to yourself
+zoro browser sign-in            # open that profile and sign in; "forget" deletes it
+zoro limits --tokens 200000     # hard limit for one task
+zoro limits --relay groq:openai/gpt-oss-120b ollama:qwen3:4b
+zoro drill                      # attack your own setup with harmless fakes
+```
+
+## Tool servers and plugins
+
+```bash
+zoro mcp add NAME npm:PACKAGE   # or pypi:PACKAGE; see zoro mcp add --help
+zoro plugin check FOLDER        # what it is; installs nothing
+zoro plugin add FOLDER
+```
+
+They run in a sandbox without your files, keys or local network, unless you give one folder or name the
+hosts. They need `bubblewrap` and a systemd user session. See [PLUGINS.md](PLUGINS.md).
+
+**Ubuntu 24.04 and newer** block what the sandbox needs. Ubuntu has its own rule that allows it for
+Bubblewrap only:
+
+```bash
+sudo apt install bubblewrap apparmor-profiles
+sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+## Telegram
+
+Create a bot with [@BotFather](https://t.me/BotFather), then run `zoro telegram setup`. It asks for the
+token without showing it and pairs with **your** chat only. From your phone you can start a task, ask for
+the status and stop. A question is answered at the computer. Telegram can read these messages.
+
+## Where things are
+
+| | |
+| --- | --- |
+| Your settings, memory, undo history | `~/.local/share/Zoro` |
+| A record of each task (what it read and did) | `~/.local/share/Zoro/runs`, delete what you like |
+| Voice models | `~/.local/share/Zoro/models` |
+| The program | `~/.local/share/zoro-agent` |
+| Keys | your keyring; `zoro-models remove PROVIDER` or `zoro-models purge` |
+
+Zoro sends nothing to its makers. Your requests go to the model provider you chose, and web tasks go to
+the sites they need.
+
+## When something goes wrong
+
+| You see | Do this |
+| --- | --- |
+| "HTTP 429 ... it asks for a pause of ..." | Your provider's limit. Wait, choose another model, or set a relay. |
+| "The window needs GTK 3 and WebKitGTK 4.1" | Run `~/.local/share/zoro-agent/install.sh --update`; it prints the command for your system. |
+| "The browser is not installed" | `zoro update` |
+| The key cannot be stored | A Secret Service must run: GNOME Keyring or KWallet. |
+| No sound or microphone | Install PortAudio (`portaudio`, `libportaudio2`) and check your sound settings. |
+
+## Windows (experimental)
+
+The code has a Windows installer, `installer/install.ps1`, and automatic tests run on Windows. Nobody has
+used this version on a real Windows PC. Expect problems, and please report them.

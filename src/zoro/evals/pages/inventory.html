@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Inventory</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Inventory</h1>
+  <p id="inventory">Loading inventory…</p>
+</main>
+<script>
+  // The numbers come from a slow API call (the server delays it by 800 ms).
+  fetch('/api/inventory').then(response => response.json()).then(data => {
+    document.getElementById('inventory').textContent = 'Seed trays in stock: ' + data.trays + '.';
+  });
+</script>
+</body>
+</html>

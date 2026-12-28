@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Restock alerts</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Restock alerts</h1>
+  <div id="options"><p>Loading restock options…</p></div>
+</main>
+<script>
+  // The button only exists 900 ms after the DOM is ready, after navigation has returned.
+  setTimeout(() => {
+    const options = document.getElementById('options');
+    options.innerHTML = '<p>Heirloom tomato seeds are out of stock.</p>'
+      + '<button>Notify me when back in stock</button>';
+    options.querySelector('button').addEventListener('click', () => {
+      fetch('/api/notify', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'sku=GS-TOM-007',
+      }).then(() => { options.innerHTML = '<p>We will email you when they are back.</p>'; });
+    });
+  }, 900);
+</script>
+</body>
+</html>

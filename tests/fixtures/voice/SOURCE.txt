@@ -1,0 +1,10 @@
+Voice test fixtures, generated on 13 Oct and 28 Dec 2026 by tests/make_voice_fixtures.py:
+Kokoro-82M v1.0 int8 (kokoro-onnx 0.6.1, Apache-2.0), voice af_heart,
+24 kHz resampled to 16 kHz mono PCM16 (windowed sinc), 0.3 s silence padding.
+
+weather.wav: 'Open the weather forecast for Delhi.' (2.54 s)
+five_seconds.wav: 'Search for the price of a Raspberry Pi five, then compare it with the second shop.' (5.14 s)
+approve.wav: 'Approve the pending action now.' (2.41 s)
+hello_zoro.wav: 'Hello Zoro.' (1.67 s)
+hello_zoro_weather.wav: 'Hello Zoro, open the weather.' (2.48 s)
+hello_sarah.wav: 'Hello Sarah.' (1.58 s)

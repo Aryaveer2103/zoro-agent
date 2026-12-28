@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en" data-scheme="dark" data-accent="amber">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'">
+<title>Zoro</title>
+<link rel="stylesheet" href="app.css">
+<script src="mark.js" defer></script>
+<script src="md.js" defer></script>
+<script src="memory.js" defer></script>
+<script src="autonomy.js" defer></script>
+<script src="knights.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="app" id="app">
+  <nav class="rail" aria-label="Zoro">
+    <span class="mark" id="rail-mark"></span>
+    <div class="tabs" role="tablist" aria-label="Places" aria-orientation="vertical">
+      <button class="tab" role="tab" id="tab-chat" data-mode="chat" aria-selected="true" aria-controls="view-chat">
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v10H9l-4 3v-3H3z"/></svg><span>Talk</span>
+      </button>
+      <button class="tab" role="tab" id="tab-memory" data-mode="memory" aria-selected="false" aria-controls="view-memory" tabindex="-1">
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h9l3 3v11H4zM7 8h6M7 11h6M7 14h3"/></svg><span>Memory</span>
+      </button>
+      <button class="tab" role="tab" id="tab-autonomy" data-mode="autonomy" aria-selected="false" aria-controls="view-autonomy" tabindex="-1">
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 .01 0zM10 6v4.2l3 1.8"/></svg><span>Routines</span>
+      </button>
+      <button class="tab" role="tab" id="tab-knights" data-mode="knights" aria-selected="false" aria-controls="view-knights" tabindex="-1">
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h6v5H3zM11 4h6v5h-6zM7 12h6v5H7z"/></svg><span>Team</span>
+      </button>
+    </div>
+    <div class="spacer"></div>
+    <button class="tab" id="open-settings" type="button">
+      <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4"/></svg><span>Settings</span>
+    </button>
+  </nav>
+
+  <div class="stage">
+    <header class="topbar">
+      <p class="state" id="state" role="status"><b id="companion-name" class="sr-only">Zoro</b><span id="state-text">Starting</span></p>
+      <button class="quiet-button" id="open-palette" type="button" aria-label="All actions (Ctrl+K)">All actions <kbd>Ctrl K</kbd></button>
+      <button class="quiet-button" id="side-toggle" type="button" aria-expanded="false" aria-controls="side">Details</button>
+    </header>
+
+    <section class="watchbar" id="watchbar" hidden role="status" aria-live="polite">
+      <span class="watchdot" aria-hidden="true"></span>
+      <span id="watchbar-text"></span>
+      <button class="icon-button" id="watchbar-pause" type="button">Pause</button>
+      <button class="icon-button" id="watchbar-resume" type="button" hidden>Resume</button>
+      <button class="icon-button" id="watchbar-stop" type="button">Stop</button>
+    </section>
+
+    <section class="banner" id="takeover" hidden aria-live="assertive">
+      <strong>You're in control</strong>
+      <p id="takeover-text"></p>
+      <button class="icon-button" id="resume" type="button">Give it back</button>
+    </section>
+
+    <main id="main">
+      <section class="view" id="view-chat" role="tabpanel" aria-labelledby="tab-chat">
+        <div class="column">
+          <div class="open" id="open">
+            <span class="mark mark-big" id="open-mark"></span>
+            <h1 id="greeting">What should we do?</h1>
+            <p id="greeting-sub">Say it in your own words. I ask before I change anything.</p>
+            <ul class="starts" id="suggestions" aria-label="Things to try"></ul>
+          </div>
+          <div class="thread" id="thread" aria-live="polite"></div>
+        </div>
+      </section>
+      <section class="view" id="view-memory" role="tabpanel" aria-labelledby="tab-memory" hidden>
+        <div class="memory">
+          <header class="memory-head">
+            <h1 id="memory-title">What I keep</h1>
+            <p class="empty" id="memory-sub">Everything here is stored only on this computer. You can read, correct and delete all of it.</p>
+            <p class="mmeta" id="memory-scope"></p>
+          </header>
+          <p class="restart" id="memory-off" role="status" hidden></p>
+          <div class="segmented" id="memory-tabs" role="group" aria-label="Memory sections"></div>
+          <div id="memory-body" aria-live="polite"></div>
+        </div>
+      </section>
+      <section class="view" id="view-autonomy" role="tabpanel" aria-labelledby="tab-autonomy" hidden>
+        <div class="memory" id="autonomy-root"></div>
+      </section>
+      <section class="view" id="view-knights" role="tabpanel" aria-labelledby="tab-knights" hidden>
+        <div class="memory" id="knights-root"></div>
+      </section>
+    </main>
+
+    <div class="dock" id="dock">
+      <section class="slab" id="card" role="alertdialog" aria-modal="false" aria-labelledby="card-title" aria-describedby="card-line" hidden>
+        <h2 id="card-title">Before I do this</h2>
+        <p class="persona-line" id="card-line"></p>
+        <p class="knight-chip" id="card-knight" hidden></p>
+        <div class="gate" id="card-gate" hidden>
+          <p class="gate-line" id="card-gate-line" role="status"></p>
+          <p class="gate-reason" id="card-gate-reason"></p>
+        </div>
+        <dl class="facts" id="card-facts" aria-label="Exact facts"></dl>
+        <pre class="details" id="card-details" tabindex="0" aria-label="Every single change" hidden></pre>
+        <div class="decisions">
+          <button id="deny" class="decision decision-stop" type="button">Not now</button>
+          <button id="approve" class="decision decision-go" type="button">Go ahead</button>
+        </div>
+        <p class="hint"><kbd>Esc</kbd> not now <kbd>Ctrl Enter</kbd> go ahead. Enter alone does nothing.</p>
+        <p class="voice-note" id="card-voice" hidden></p>
+      </section>
+
+      <section class="slab" id="decision" role="alertdialog" aria-modal="false" aria-labelledby="decision-title" aria-describedby="decision-line" hidden>
+        <h2 id="decision-title">Before I do this</h2>
+        <p class="persona-line" id="decision-line"></p>
+        <dl class="facts" id="decision-facts" aria-label="Exact facts"></dl>
+        <div class="decisions">
+          <button id="decision-stop" class="decision decision-stop" type="button">Not now</button>
+          <button id="decision-go" class="decision decision-go" type="button">Go ahead</button>
+        </div>
+        <p class="hint"><kbd>Esc</kbd> not now <kbd>Ctrl Enter</kbd> go ahead. Enter alone does nothing.</p>
+        <p class="voice-note" id="decision-voice" hidden></p>
+      </section>
+
+      <div class="heard" id="heard" hidden>
+        <span class="wave" id="wave" aria-hidden="true"></span>
+        <p class="transcript" id="transcript" aria-live="polite"></p>
+        <p class="voice-status" id="voice-status" role="status"></p>
+      </div>
+
+      <form class="composer" id="bar" autocomplete="off">
+        <label class="sr-only" for="command">Tell Zoro what to do</label>
+        <textarea id="command" rows="1" maxlength="2000" spellcheck="true" placeholder="Tell me what to do"></textarea>
+        <div class="composer-row">
+          <button class="round" id="mic" type="button" data-mic="off" aria-label="Microphone">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a2.5 2.5 0 0 0-2.5 2.5v4a2.5 2.5 0 0 0 5 0v-4A2.5 2.5 0 0 0 10 3zM5 9.5a5 5 0 0 0 10 0M10 14.5V17"/></svg>
+          </button>
+          <button class="pick" id="permission-pill" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="permission-name">Asks first</span></button>
+          <button class="pick" id="rehearse" type="button" aria-pressed="false" title="Do it on a copy first, then show me every change">Rehearse</button>
+          <span class="spacer"></span>
+          <button class="pick model-pill" id="model-pill" type="button" aria-haspopup="listbox" aria-expanded="false">
+            <span id="model-name">Model</span><span class="badge" id="model-badge"></span>
+          </button>
+          <button class="round expand" id="expand" type="button" aria-label="Open the full window">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M12 4h4v4M8 16H4v-4M16 4l-5 5M4 16l5-5"/></svg>
+          </button>
+          <button class="round stop" id="cancel" type="button" aria-label="Stop the task" hidden>
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6h8v8H6z" class="solid"/></svg>
+          </button>
+          <button class="round send" id="send" type="submit" aria-label="Send">
+            <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V5M5.5 9.5 10 5l4.5 4.5"/></svg>
+          </button>
+        </div>
+        <div class="menu menu-up" id="permission-menu" role="listbox" aria-label="Permission for this task" hidden></div>
+        <div class="menu menu-up menu-right" id="model-menu" role="listbox" aria-label="Models" hidden></div>
+        <div class="menu menu-up" id="slash-menu" role="listbox" aria-label="Commands" hidden></div>
+      </form>
+    </div>
+  </div>
+
+  <aside class="side" id="side" aria-label="What Zoro is doing">
+    <section class="block" aria-labelledby="now-title">
+      <h2 id="now-title">Now</h2>
+      <p class="empty" id="now-empty">Nothing is running. When I work, you see each step, where I am and what it costs here.</p>
+      <div id="now" hidden>
+        <p class="goal" id="work-goal"></p>
+        <ol class="line" id="work-steps" aria-live="polite" aria-label="Steps"></ol>
+        <p class="empty" id="work-route" hidden></p>
+        <dl class="pairs" id="work-facts"></dl>
+        <div class="task-controls">
+          <button class="icon-button" id="take-over" type="button" disabled>Take over</button>
+          <button class="icon-button" id="ask-again" type="button" hidden>Ask me again from now on</button>
+        </div>
+      </div>
+    </section>
+    <section class="block" id="receipt" aria-labelledby="receipt-title" hidden>
+      <h2 id="receipt-title">Receipt</h2>
+      <div id="receipt-body"></div>
+    </section>
+    <section class="block" id="remembered-panel" aria-labelledby="remembered-title" hidden>
+      <h2 id="remembered-title">I remember</h2>
+      <ul id="remembered-list" class="plain"></ul>
+    </section>
+    <section class="block" id="earlier" aria-labelledby="done-title" hidden>
+      <h2 id="done-title">Earlier</h2>
+      <p class="empty" id="done-empty">Nothing yet in this session.</p>
+      <ol id="done-list" class="plain"></ol>
+    </section>
+    <section class="block" id="scheduled" aria-labelledby="scheduled-title" hidden>
+      <h2 id="scheduled-title">Next</h2>
+      <p class="empty" id="scheduled-empty">Nothing is scheduled.</p>
+      <ul id="scheduled-list" class="plain"></ul>
+    </section>
+    <section class="block" aria-labelledby="folder-title">
+      <h2 id="folder-title">Folder</h2>
+      <p class="empty" id="grant-text">I can't read any folder yet.</p>
+      <button class="icon-button" id="read-folder" type="button">Let me read a folder…</button>
+      <button class="icon-button" id="change-folder" type="button">Let me change files in a folder…</button>
+    </section>
+    <details class="block" id="changes">
+      <summary>File changes</summary>
+      <p class="empty" id="history-empty">No file changes kept.</p>
+      <table class="history" id="history" hidden>
+        <thead><tr><th>#</th><th>Change</th><th>When</th><th>State</th></tr></thead>
+        <tbody id="history-body"></tbody>
+      </table>
+      <button class="icon-button" id="undo-last" type="button">Undo the last one…</button>
+    </details>
+    <details class="block" id="log-block">
+      <summary>Full log</summary>
+      <ol class="log" id="activity" aria-label="Activity"></ol>
+    </details>
+  </aside>
+</div>
+
+<div class="overlay" id="palette-overlay" hidden>
+  <div class="palette" id="palette" role="dialog" aria-modal="true" aria-label="All actions">
+    <input id="palette-input" type="search" placeholder="Find an action" aria-label="Find an action" aria-controls="palette-list" autocomplete="off">
+    <div class="list" id="palette-list" role="listbox" aria-label="Actions"></div>
+    <footer><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span></footer>
+  </div>
+</div>
+
+<aside class="drawer" id="settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+  <header><h2 id="settings-title">Settings</h2><button class="icon-button" id="settings-close" type="button">Close</button></header>
+  <div class="body" id="settings-body"></div>
+</aside>
+
+<div class="overlay overlay-first" id="onboarding-overlay" hidden>
+  <div class="onboarding" id="onboarding" role="dialog" aria-modal="true" aria-labelledby="ob-title">
+    <span class="mark" id="ob-mark" data-fixed-state="idle"></span>
+    <h2 id="ob-title"></h2>
+    <p class="lead" id="ob-lead"></p>
+    <div class="step-body" id="ob-body"></div>
+    <footer>
+      <span class="count" id="ob-count"></span>
+      <button class="quiet-button" id="ob-skip" type="button">Skip setup</button>
+      <button class="icon-button" id="ob-back" type="button">Back</button>
+      <button class="primary" id="ob-next" type="button">Next</button>
+    </footer>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="drop" id="drop" hidden>Drop to let me read a folder</div>
+<p class="sr-only" id="announce" aria-live="assertive"></p>
+</body>
+</html>

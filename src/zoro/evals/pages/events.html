@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Workshops</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Workshops</h1>
+  <section><h2>Seed starting basics</h2><p>4 October</p><button data-event="seed-starting">Register</button></section>
+  <section><h2>Balcony herbs</h2><p>11 October</p><button data-event="balcony-herbs">Register</button></section>
+  <section><h2>Composting 101</h2><p>18 October</p><button data-event="composting-101">Register</button></section>
+  <section><h2>Winter pruning</h2><p>25 October</p><button data-event="winter-pruning">Register</button></section>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  for (const button of document.querySelectorAll('button[data-event]')) {
+    button.addEventListener('click', async () => {
+      await fetch('/api/register', {method: 'POST', body: new URLSearchParams({event: button.dataset.event})});
+      const name = button.closest('section').querySelector('h2').textContent;
+      document.getElementById('status').textContent = 'Registered for ' + name + '.';
+    });
+  }
+</script>
+</body>
+</html>

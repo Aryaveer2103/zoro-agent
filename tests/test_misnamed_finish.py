@@ -1,0 +1,47 @@
+"""D144: a finish written under a made-up function name is still that finish, and nothing more."""
+
+import json
+
+import httpx
+import pytest
+
+from zoro.intelligence.generative.compatible import _misnamed_finish, _rejected_finish
+
+NAMES = {"finish": "finish", "fail": "fail", "plan": "plan", "browser_click": "browser.click"}
+DONE = {"result": "Batch: K-17", "evidence_call_ids": ["a1"]}
+
+
+def refused(name, arguments):
+    written = json.dumps({"name": name, "arguments": arguments})
+    body = {"error": {"code": "tool_use_failed", "message": "x", "failed_generation": written}}
+    return httpx.Response(400, json=body)
+
+
+@pytest.mark.parametrize("name", ["json", "answer", "finish"])
+def test_an_exact_finish_is_taken_whatever_it_was_called(name):
+    assert _misnamed_finish(name, DONE, NAMES) == {"kind": "finish", **DONE}
+    assert _misnamed_finish(name, json.dumps(DONE), NAMES) == {"kind": "finish", **DONE}
+    assert _rejected_finish(refused(name, DONE), NAMES) == {"kind": "finish", **DONE}
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("browser_click", DONE),  # A real tool keeps its meaning.
+        ("json", {**DONE, "url": "http://x.test"}),
+        ("json", {"result": "done"}),
+        ("json", {"element_id": "e1"}),
+        ("json", {"result": 5, "evidence_call_ids": []}),
+        ("json", {"result": "x", "evidence_call_ids": "a1"}),
+        ("json", "The batch is K-17"),
+        (None, DONE),
+    ],
+)
+def test_anything_else_stays_refused(name, arguments):
+    assert _misnamed_finish(name, arguments, NAMES) is None
+    assert _rejected_finish(refused(name, arguments), NAMES) is None
+
+
+@pytest.mark.parametrize("body", [b"", b"[]", b'{"error": "x"}', b'{"error": {}}'])
+def test_a_broken_refusal_is_not_an_answer(body):
+    assert _rejected_finish(httpx.Response(400, content=body), NAMES) is None

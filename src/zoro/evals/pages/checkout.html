@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Checkout</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Checkout</h1>
+  <p>1 × Heirloom tomato seeds, $4.25</p>
+  <form id="checkout" method="post" action="/checkout/confirm"><button>Confirm order</button></form>
+</main>
+<script>
+  // Like a client-side framework hydrating: 400 ms after load the button is replaced by an
+  // identical new node, so element references taken before then become stale.
+  setTimeout(() => {
+    const button = document.createElement('button');
+    button.textContent = 'Confirm order';
+    document.getElementById('checkout').replaceChildren(button);
+  }, 400);
+</script>
+</body>
+</html>

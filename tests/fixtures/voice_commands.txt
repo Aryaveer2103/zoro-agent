@@ -1,0 +1,33 @@
+# Phase 4 voice command set (roadmap 4.2, D32). 20 English, 10 Hindi-English.
+# Format: group | command. zoro-voice-eval prompts these in order and records
+# each into the folder you name. Say each one the way you would say it to Zoro.
+en | open the weather forecast for Delhi
+en | search for the price of a Raspberry Pi five
+en | summarise the page that is open
+en | list the files in my workspace folder
+en | read the first paragraph of this article
+en | find the opening hours of the post office
+en | create a file called shopping list with milk and bread
+en | what is the soil pH for growing tomatoes
+en | go back to the previous page
+en | scroll down and read the next section
+en | compare the prices of the two laptops on this page
+en | check the train timings from Delhi to Jaipur tomorrow
+en | save a cited report about electric scooters in my workspace
+en | click the sign in button
+en | read me the headlines from the news page
+en | find the email address on the contact page
+en | how many results are on this search page
+en | open the second link and tell me what it says
+en | find a recipe for paneer butter masala
+en | write down the three main points of this page
+hi-en | Delhi ka weather forecast open karo
+hi-en | is page ka summary batao
+hi-en | mere workspace folder mein kaun si files hain
+hi-en | Raspberry Pi ka price search karo
+hi-en | kal Delhi se Jaipur ki train timing check karo
+hi-en | shopping list ki ek nayi file banao
+hi-en | news page se headlines padh ke sunao
+hi-en | contact page pe email address dhundo
+hi-en | neeche scroll karo aur next section padho
+hi-en | tomato ke liye soil pH kitna hona chahiye

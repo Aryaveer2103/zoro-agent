@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "word_count",
+  "name": "Word count",
+  "version": "1.0.0",
+  "description": "Counts words and lines in one text file of the folder you choose.",
+  "author": "Zoro contributors",
+  "license": "GPL-3.0-or-later",
+  "skills": ["skills/read_headlines.json"],
+  "program": {
+    "command": ["python3", "server.py"],
+    "folder": "read"
+  }
+}

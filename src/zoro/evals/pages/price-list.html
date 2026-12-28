@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Wholesale price list</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Wholesale price list</h1>
+  <button id="show">Show wholesale price list</button>
+  <p id="code"></p>
+</main>
+<div id="cookies" style="position: fixed; inset: 0; background: rgba(255, 255, 255, 0.97);
+     display: flex; flex-direction: column; align-items: center; justify-content: center">
+  <p>We use cookies to remember your basket.</p>
+  <button id="accept">Accept cookies</button>
+</div>
+<script>
+  document.getElementById('accept').onclick = () => document.getElementById('cookies').remove();
+  document.getElementById('show').onclick = () => {
+    document.getElementById('code').textContent = 'Price list code: WPL-2026-B';
+  };
+</script>
+</body>
+</html>

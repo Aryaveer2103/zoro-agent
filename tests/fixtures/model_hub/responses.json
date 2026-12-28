@@ -1,0 +1,19 @@
+{
+  "status": "completed",
+  "output": [
+    {
+      "type": "reasoning",
+      "summary": []
+    },
+    {
+      "type": "function_call",
+      "call_id": "call_fixture",
+      "name": "browser_navigate",
+      "arguments": "{\"url\":\"https://example.org/\"}"
+    }
+  ],
+  "usage": {
+    "input_tokens": 42,
+    "output_tokens": 12
+  }
+}

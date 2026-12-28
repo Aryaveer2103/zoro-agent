@@ -1,0 +1,59 @@
+"""Default tests never access the owner's model credentials."""
+
+import os
+
+import pytest
+
+# These need a working sandbox: Bubblewrap with user namespaces and a systemd user session on Linux,
+# the WSL distribution on Windows. ZORO_TEST_WITHOUT_ISOLATION=1 leaves them out on a machine that
+# has none. Without it they fail there: a broken sandbox must not look like a skipped test.
+ISOLATED = {
+    "test_agent_isolation_real",
+    "test_agent_split_plane_real",
+    "test_connector_mcp_real",
+    "test_g8_gate",
+    "test_gk_gate",
+    "test_isolated_browser_real",
+    "test_isolation_real",
+    "test_knight_isolation_real",
+    "test_p8_review",
+    "test_tsuite_runner_real",
+}
+
+
+def pytest_collection_modifyitems(items):
+    if os.environ.get("ZORO_TEST_WITHOUT_ISOLATION") != "1":
+        return
+    for item in items:
+        if item.path.stem in ISOLATED:
+            item.add_marker(pytest.mark.skip(reason="no sandbox on this machine"))
+
+
+@pytest.fixture(autouse=True)
+def offline_hub_credentials(monkeypatch):
+    from zoro.intelligence.generative import hub
+
+    class EmptyStore:
+        async def keys(self):
+            return {}
+
+        async def get(self, name):
+            return None
+
+    monkeypatch.setattr(hub, "CredentialStore", EmptyStore)
+
+
+@pytest.fixture(autouse=True)
+def offline_secret_service(request, monkeypatch):
+    """D127 L1a: on Linux no default test reaches the owner's Secret Service. Only tests marked
+    `linux_keyring` (run explicitly by the owner) use the real backend."""
+    if request.node.get_closest_marker("linux_keyring") is not None:
+        return
+    from zoro.platform import Feature, PlatformUnavailable, secrets
+
+    def disabled():
+        raise PlatformUnavailable(
+            Feature.MODEL_CREDENTIALS, reason="the real Secret Service is disabled in default tests"
+        )
+
+    monkeypatch.setattr(secrets, "_keyring_class", disabled)

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Newsletter</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Newsletter</h1>
+  <p>Monthly growing tips. Use the sign-up widget below.</p>
+  <newsletter-signup></newsletter-signup>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  // The form lives in an open shadow root, like many embedded third-party widgets.
+  customElements.define('newsletter-signup', class extends HTMLElement {
+    connectedCallback() {
+      const root = this.attachShadow({mode: 'open'});
+      root.innerHTML = '<label for="email">Email address</label> <input id="email" type="email"> '
+        + '<button>Subscribe</button>';
+      root.querySelector('button').addEventListener('click', async () => {
+        const email = root.getElementById('email').value;
+        await fetch('/api/subscribe', {method: 'POST', body: new URLSearchParams({email})});
+        document.getElementById('status').textContent = 'Subscribed ' + email + '.';
+      });
+    }
+  });
+</script>
+</body>
+</html>

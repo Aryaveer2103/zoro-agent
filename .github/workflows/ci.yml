@@ -1,0 +1,75 @@
+name: CI
+on:
+  push:
+    branches: [main, "release/**"]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  UV_VERSION: "0.12.3"
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "${{ env.UV_VERSION }}"}
+      - name: System packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc pkg-config libcairo2-dev \
+            libgirepository-2.0-dev gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-atspi-2.0 \
+            libportaudio2 bubblewrap apparmor-profiles
+      - run: uv sync --locked --python 3.12 --extra window --extra jev
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync mypy --platform win32
+      - name: What the user guide says for Ubuntu makes the sandbox work
+        run: |
+          sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          uv run --no-sync pytest -q tests/test_isolation_linux.py::test_this_host_is_ready tests/test_mcp.py
+      # One test of the file tools makes its own namespace without Bubblewrap.
+      - run: sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv run --no-sync python scripts/test_shards.py -n 4
+      - run: uv run --no-sync playwright install --with-deps chromium
+      - run: uv run --no-sync python scripts/test_shards.py -n 3 -m browser
+
+  install:
+    name: Install, update and remove on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["archlinux:latest", "debian:13", "fedora:latest", "ubuntu:24.04"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: scripts/make_release.sh HEAD out
+      - run: scripts/container_install.sh "${{ matrix.image }}" out/zoro-agent-HEAD.tar.gz
+
+  windows:
+    # Nobody has used this version on a real Windows PC. A failure here is shown and does not stop
+    # a release, because Windows is not promised.
+    name: Windows (experimental)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    env:
+      ZORO_TEST_WITHOUT_ISOLATION: "1" # These machines have no WSL distribution.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {version: "${{ env.UV_VERSION }}"}
+      - run: uv sync --locked --python 3.12
+      - run: uv run --no-sync python scripts/test_shards.py -n 4

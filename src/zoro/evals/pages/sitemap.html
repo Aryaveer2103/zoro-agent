@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Site map</title></head>
+<body>
+<nav id="archive" hidden></nav>
+<script>
+  // A large collapsed menu before the content, as on many real sites: 600 hidden links.
+  const archive = document.getElementById('archive');
+  for (let i = 1; i <= 600; i++) {
+    const link = document.createElement('a');
+    link.href = '/archive/' + i;
+    link.textContent = 'Archive page ' + i;
+    archive.append(link);
+  }
+</script>
+<main>
+  <h1>Site map</h1>
+  <p>Popular pages:</p>
+  <a href="/calendar">Seasonal planting calendar</a>
+  <a href="/guides">Growing guides</a>
+</main>
+</body>
+</html>

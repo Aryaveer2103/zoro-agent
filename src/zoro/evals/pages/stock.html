@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Stock levels</title></head>
+<body>
+<header><a href="/">Greenhouse Supply Co.</a></header>
+<main>
+  <h1>Stock levels</h1>
+  <p id="stock">Loading stock levels…</p>
+</main>
+<script>
+  // Content appears 700 ms after the DOM is ready, after navigation has already returned.
+  setTimeout(() => {
+    document.getElementById('stock').textContent = 'Genovese basil seeds: 42 packets in stock.';
+  }, 700);
+</script>
+</body>
+</html>
