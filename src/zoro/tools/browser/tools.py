@@ -79,6 +79,7 @@ class UploadArgs(ElementArgs):
 
 class TextArgs(Model):
     offset: int = Field(default=0, ge=0, le=MAX_PAGE_TEXT_CHARS)
+    words: str | None = Field(default=None, min_length=2, max_length=80)
 
 
 class TextResult(Model):
@@ -89,6 +90,23 @@ class TextResult(Model):
 
 class ScreenshotResult(Model):
     path: str
+
+
+def around(text: str, words: str, *, room: int = 200, most: int = 8) -> str:
+    """The parts of a long text that have the words, each with its surroundings and its offset."""
+    wanted, low = words.casefold(), text.casefold()
+    if len(low) != len(text):  # A few letters change length when folded; offsets must stay true.
+        low, wanted = text.lower() if len(text.lower()) == len(text) else text, words.lower()
+    parts: list[str] = []
+    start = 0
+    while len(parts) < most and (at := low.find(wanted, start)) >= 0:
+        begin, end = max(start, at - room), min(len(text), at + len(wanted) + room)
+        parts.append(f"[{begin}] {text[begin:end].strip()}")
+        start = end
+    if not parts:
+        return "[these words are not on the page]"
+    more = low.count(wanted, start)
+    return "\n".join(parts) + (f"\n[{more} more places]" if more else "")
 
 
 def register_browser_tools(registry: ToolRegistry, browser: BrowserBackend) -> None:
@@ -113,6 +131,10 @@ def register_browser_tools(registry: ToolRegistry, browser: BrowserBackend) -> N
 
     async def text(args: TextArgs) -> TextResult:
         full = (await browser.extract_text())[:MAX_PAGE_TEXT_CHARS]
+        if args.words is not None:
+            return TextResult(
+                text=around(full, args.words), total_chars=len(full), next_offset=None
+            )
         end = args.offset + PAGE_TEXT_CHARS
         return TextResult(
             text=full[args.offset : end],
@@ -198,7 +220,7 @@ def register_browser_tools(registry: ToolRegistry, browser: BrowserBackend) -> N
     registry.register(
         Tool(
             "browser.extract_text",
-            "Read 6000 characters of main visible text from offset (default 0)",
+            "Read 6000 characters of the page text from offset, or only the parts with words",
             TextArgs,
             TextResult,
             ActionRisk.READ,

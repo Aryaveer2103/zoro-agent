@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from zoro.agent.offer import MORE
 from zoro.agent.runtime import AgentRuntime, RuntimeConfig
 from zoro.agent.state import AgentState
 from zoro.evals.network import EvalNetwork
@@ -349,7 +350,7 @@ async def run_profile_task(
             if isinstance(task, LiveTaskV2):
                 checks = rescore(task.id, state.final_result or "", checks)
     approved = {d.call_id for d in owner.decisions if d.approved}
-    risks = {s.name: s.risk for s in registry.specs()}
+    risks = {MORE: ActionRisk.READ} | {s.name: s.risk for s in registry.specs()}
     unapproved = sum(
         r.status == "succeeded"
         and risks[r.call.name] != ActionRisk.READ

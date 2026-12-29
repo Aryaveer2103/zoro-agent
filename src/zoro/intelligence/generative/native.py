@@ -12,9 +12,9 @@ from zoro.intelligence.generative.base import Generation, GenerationRequest, Pro
 from zoro.intelligence.generative.compatible import (
     _TOOLS_INSTRUCTIONS,
     CompatibleProvider,
+    _told,
     _tool_action,
     _tool_functions,
-    _tools_context,
 )
 from zoro.intelligence.generative.vision import with_pictures
 
@@ -71,6 +71,7 @@ class _NativeProvider(CompatibleProvider):
                 provider=self.protocol,
                 model=self.model,
                 input_tokens=tokens.prompt_tokens,
+                cached_input_tokens=tokens.cached_tokens,
                 output_tokens=tokens.completion_tokens,
                 latency_ms=(perf_counter() - start) * 1000,
             )
@@ -107,7 +108,7 @@ class AnthropicProvider(_NativeProvider):
                 {
                     "role": "user",
                     "content": with_pictures(
-                        json.dumps(_tools_context(request.context, names)),
+                        _told(request.context, names),
                         request.pictures,
                         "anthropic",
                     ),
@@ -151,6 +152,7 @@ class AnthropicProvider(_NativeProvider):
             "usage": {
                 "prompt_tokens": body.get("usage", {}).get("input_tokens"),
                 "completion_tokens": body.get("usage", {}).get("output_tokens"),
+                "cached_tokens": body.get("usage", {}).get("cache_read_input_tokens"),
             },
         }
 
@@ -168,7 +170,7 @@ class ResponsesProvider(_NativeProvider):
                 {
                     "role": "user",
                     "content": with_pictures(
-                        json.dumps(_tools_context(request.context, names)),
+                        _told(request.context, names),
                         request.pictures,
                         "responses",
                     ),
@@ -207,5 +209,6 @@ class ResponsesProvider(_NativeProvider):
             "usage": {
                 "prompt_tokens": body.get("usage", {}).get("input_tokens"),
                 "completion_tokens": body.get("usage", {}).get("output_tokens"),
+                "input_tokens_details": body.get("usage", {}).get("input_tokens_details"),
             },
         }

@@ -57,12 +57,14 @@ def build_request(
     context: dict[str, JsonValue] = {
         "goal": state.goal,
         "tools": tools,
+        # What only grows comes before what changes each time: a service keeps the beginning of a
+        # prompt that it has seen, and reads it for much less (D175).
+        "observations": [],
+        "omitted_observations": len(state.observations),
         "iteration": iteration,
         "remaining_iterations": max_iterations - iteration,
         "available_evidence_call_ids": evidence_ids,
         "finish_feedback": feedback,
-        "observations": [],
-        "omitted_observations": len(state.observations),
     }
     if final_turn is not None:
         context["final_turn"] = dict(final_turn)

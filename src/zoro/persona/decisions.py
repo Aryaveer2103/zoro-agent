@@ -28,8 +28,8 @@ from zoro.persona.templates import (
 
 FACT_CHARS = 600
 # Facts that must show everything that will be saved: past the limit the card is refused, never
-# cut short. (A skill's steps are the whole of what saving it keeps.)
-EXACT_FACTS = {("skill.save", "Steps"): 6000}
+# cut short. (A skill's steps and its sentences are the whole of what saving it keeps.)
+EXACT_FACTS = {("skill.save", "Steps"): 6000, ("skill.save", "Starts when you say"): 1000}
 KINDS = ("fact", "preference")  # The only plain words a {kind} slot may take.
 
 
@@ -93,6 +93,7 @@ _KINDS: dict[str, _Kind] = {
         (
             ("Skill", True),
             ("Steps", True),
+            ("Starts when you say", True),
             ("Needs", False),
             ("Replay", False),
             ("What happens", False),

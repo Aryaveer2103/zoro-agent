@@ -742,12 +742,12 @@ async def test_prompt_puts_stable_context_first_and_omits_result_schemas():
     assert list(first) == [
         "goal",
         "tools",
+        "observations",  # These only grow; what follows changes at every call (D175).
+        "omitted_observations",
         "iteration",
         "remaining_iterations",
         "available_evidence_call_ids",
         "finish_feedback",
-        "observations",
-        "omitted_observations",
     ]
     assert first["tools"] == second["tools"]
     assert set(first["tools"][0]) == {"name", "description", "arguments", "risk"}

@@ -207,6 +207,9 @@ def page(browser):
               if (params.version) { detail.version = params.version; }
               return ok(detail);
             }
+            if (action === 'note.list') {
+              return ok({notes: [{id: 'a'.repeat(32), app: 'Kate', note: '<b>x</b>', by: 'task'}]});
+            }
             if (action === 'skill.edit') {
               return ok(Object.assign({}, rows.skill, {current_version: 3}));
             }
@@ -676,6 +679,53 @@ def test_after_a_successful_task_the_chat_offers_a_skill_and_the_buttons_only_as
     card.locator("text=Not now").click()
     page.wait_for_function("() => window.__zoro.calls.some(c => c[1] === 'skill.dismiss')")
     assert not [c for c in calls(page) if c[0] in ("approve", "deny", "memory_decide")]
+
+
+def test_the_chat_offers_by_itself_only_after_three_successes(page):
+    done = {"status": "completed", "verification": "evidence_bound", "text": "ordered"}
+    done.update(line="Done.", answer="Ordered.", files=[])
+    page.click("#tab-chat")
+    for times, shown in ((1, 0), (2, 0), (3, 1)):
+        quiet = {"on": True, "problem": None, "decision": None, "remembered": []}
+        quiet["offer"] = {**OFFER, "times": times, "phrases": ["Order {text_1}"]}
+        set_view(page, base_view(memory=quiet))
+        page.fill("#command", "order a gift")
+        page.press("#command", "Enter")
+        set_view(page, base_view(memory=quiet, result=done))
+        assert page.locator("#offer-card").count() == shown, times
+    assert "done this 3 times" in page.locator("#offer-card").inner_text()
+
+
+def test_a_general_answer_says_it_is_unchecked_and_check_it_asks_again_with_tools(page):
+    quiet = {"on": True, "problem": None, "decision": None, "remembered": [], "offer": None}
+    set_view(page, base_view(memory=quiet))
+    page.click("#tab-chat")
+    page.fill("#command", "why is the sky blue")
+    page.press("#command", "Enter")
+    result = {"status": "completed", "verification": "unverified", "text": "x", "files": []}
+    result.update(line="From general knowledge, not checked", answer="Scattering.", unchecked=True)
+    set_view(page, base_view(memory=quiet, result=result))
+    assert "not checked" in page.locator("#chat-panel, main").first.inner_text()
+    page.click("#check-it")
+    page.wait_for_function(
+        "() => window.__zoro.calls.some(c => c[0] === 'submit' && c[1].startsWith('Check this'))"
+    )
+
+
+def test_notes_about_apps_are_text_and_can_be_changed(page):
+    open_skills(page)
+    page.wait_for_selector("#app-notes li input")
+    assert page.locator("#app-notes b").count() == 0
+    assert page.input_value("#app-notes li input") == "<b>x</b>"
+    page.fill("#app-notes li input", "Save is Ctrl+S here")
+    page.locator("#app-notes li >> text=Save").first.click()
+    page.wait_for_function("() => window.__zoro.calls.some(c => c[1] === 'note.edit')")
+    page.fill("#note-app", "Files")
+    page.fill("#note-text", "F2 renames here")
+    page.click("#note-add")
+    page.wait_for_function("() => window.__zoro.calls.some(c => c[1] === 'note.add')")
+    page.locator("#app-notes li >> text=Delete").first.click()
+    page.wait_for_function("() => window.__zoro.calls.some(c => c[1] === 'note.delete')")
 
 
 def test_no_offer_card_when_the_view_has_no_offer(page):

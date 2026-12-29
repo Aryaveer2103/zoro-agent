@@ -8,8 +8,9 @@ from time import monotonic, perf_counter
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError, model_validator
 
+from zoro.agent.changes import as_lines
 from zoro.contracts import JsonObject, Usage
 from zoro.intelligence.generative import writing
 from zoro.intelligence.generative.base import (
@@ -36,8 +37,20 @@ class _Choice(BaseModel):
 class _TokenUsage(BaseModel):
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    cached_tokens: int | None = None  # Of `prompt_tokens`: read from the service's prompt cache.
     # OpenRouter reports what the call really cost, in USD. Absent elsewhere: UNKNOWN, never zero.
     cost: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _cached(cls, told: Any) -> Any:
+        """Chat completions and responses put it one level down, under two names."""
+        if isinstance(told, dict) and "cached_tokens" not in told:
+            for key in ("prompt_tokens_details", "input_tokens_details"):
+                details = told.get(key)
+                if isinstance(details, dict) and type(details.get("cached_tokens")) is int:
+                    return {**told, "cached_tokens": details["cached_tokens"]}
+        return told
 
 
 class _Response(BaseModel):
@@ -53,6 +66,9 @@ _TOOLS_INSTRUCTIONS = (
     "several fields of one form), send them together: several calls at once, or one plan call. "
     "They run in order and stop at the first surprise. "
     "Never combine finish or fail with other calls. "
+    "When a file change ends the task, give the final answer in its done argument, always, "
+    "worded as already done. "
+    "Never call again for something that a result already shows: finish. "
     "Call finish to end with the answer and its evidence call IDs. "
     "Call fail to end when the goal cannot be completed."
 )
@@ -110,6 +126,22 @@ def _tools_context(context: JsonObject, names: dict[str, str]) -> JsonObject:
             rewritten.append(observation)
         copied["observations"] = rewritten
     return copied
+
+
+def _told(context: JsonObject, names: dict[str, str]) -> str:
+    """The context as the model reads it (D175): no spaces between the parts of the JSON, and one
+    line per page element instead of an object. Zoro's own record keeps every field."""
+    copied = _tools_context(context, names)
+    observations = copied.get("observations")
+    if isinstance(observations, list):
+        shown: list[JsonValue] = []
+        for seen in observations:
+            data = seen.get("data") if isinstance(seen, dict) else None
+            if isinstance(seen, dict) and isinstance(data, dict):
+                seen = {**seen, "data": as_lines(data)}
+            shown.append(seen)
+        copied["observations"] = shown
+    return json.dumps(copied, separators=(",", ":"))
 
 
 # D129.4: what a provider's rejection of model output means, as fixed words. Matched on the
@@ -631,7 +663,7 @@ class CompatibleProvider:
                     {
                         "role": "user",
                         "content": with_pictures(
-                            json.dumps(_tools_context(request.context, names)),
+                            _told(request.context, names),
                             request.pictures,
                             "compatible",
                         ),
@@ -727,6 +759,7 @@ class CompatibleProvider:
                 provider="openai-compatible",
                 model=self.model,
                 input_tokens=incoming,
+                cached_input_tokens=token_usage.cached_tokens,
                 output_tokens=outgoing,
                 cost_usd=cost,
                 latency_ms=(perf_counter() - start) * 1000,

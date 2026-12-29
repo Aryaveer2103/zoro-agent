@@ -19,7 +19,8 @@ from zoro.policy.risk import ActionRisk
 from zoro.tools.base import Tool
 from zoro.tools.registry import ToolRegistry
 
-CHOICES = [f"{s.id}:fixture" for s in PROVIDERS if s.auth_kind != "oauth"] + [
+# An engine is not a provider adapter; its own approval tests are in test_engines.py.
+CHOICES = [f"{s.id}:fixture" for s in PROVIDERS if s.auth_kind not in ("oauth", "engine")] + [
     "openai-responses:fixture",
     "anthropic-messages:fixture",
 ]

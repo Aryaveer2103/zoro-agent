@@ -192,7 +192,7 @@ async def test_a_command_runs_and_the_answer_shows_its_verification_label(tmp_pa
     }
     # D74: the model's words are the answer; the line above them is Zoro's own template.
     assert result["answer"] == "four"
-    assert result["line"] == "Finished, but I couldn't check this against a source."
+    assert result["line"] == "From general knowledge, not checked"
     assert "submitted" in h.kinds() and "finished" in h.kinds()
     assert "(unverified) four" in h.texts()
     assert len(list(tmp_path.glob("*/state.json"))) == 1

@@ -223,5 +223,57 @@ _V5 = Migration(
     ),
 )
 
-MIGRATIONS: tuple[Migration, ...] = (_V1, _V2, _V3, _V4, _V5)
+_V6 = Migration(
+    6,
+    "shortcuts: how often a kind of task worked, and short notes per app (D179)",
+    (
+        # The plan holds no typed text; the empty project stands for "no project".
+        "CREATE TABLE habits("
+        " kind TEXT NOT NULL,"
+        " project_id TEXT NOT NULL DEFAULT '',"
+        " times INTEGER NOT NULL,"
+        " plan TEXT NOT NULL,"
+        " runs TEXT NOT NULL,"  # The tasks it was seen in: with one of them deleted, it goes too.
+        " updated_at TEXT NOT NULL,"
+        " PRIMARY KEY(kind, project_id))",
+        "CREATE TRIGGER habits_forget AFTER DELETE ON runs BEGIN"
+        " DELETE FROM habits WHERE instr(runs, OLD.id) > 0; END",
+        "CREATE TABLE app_notes("
+        " id TEXT NOT NULL PRIMARY KEY,"
+        " app TEXT NOT NULL CHECK(length(app) BETWEEN 1 AND 60),"
+        " app_key TEXT NOT NULL,"
+        " note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 120),"
+        " by TEXT NOT NULL CHECK(by IN ('task', 'person')),"
+        " updated_at TEXT NOT NULL,"
+        " UNIQUE(app_key, note))",
+        # A hash of a note that the person deleted: it is not learned again.
+        "CREATE TABLE unlearned(mark TEXT NOT NULL PRIMARY KEY) WITHOUT ROWID",
+    ),
+)
+
+_V7 = Migration(
+    7,
+    "a learned note belongs to its project and its task (D181)",
+    (
+        "ALTER TABLE app_notes RENAME TO app_notes_6",
+        "CREATE TABLE app_notes("
+        " id TEXT NOT NULL PRIMARY KEY,"
+        " app TEXT NOT NULL CHECK(length(app) BETWEEN 1 AND 60),"
+        " app_key TEXT NOT NULL,"
+        " note TEXT NOT NULL CHECK(length(note) BETWEEN 1 AND 120),"
+        " by TEXT NOT NULL CHECK(by IN ('task', 'person')),"
+        " updated_at TEXT NOT NULL,"
+        " project_id TEXT NOT NULL DEFAULT '',"
+        " task_id TEXT NOT NULL DEFAULT '',"
+        " UNIQUE(app_key, note, project_id))",
+        # Where an older learned note came from is not known, so only the person's own stay.
+        "INSERT INTO app_notes(id, app, app_key, note, by, updated_at)"
+        " SELECT id, app, app_key, note, by, updated_at FROM app_notes_6 WHERE by = 'person'",
+        "DROP TABLE app_notes_6",
+        "CREATE TRIGGER app_notes_forget AFTER DELETE ON runs BEGIN"
+        " DELETE FROM app_notes WHERE by = 'task' AND task_id = OLD.id; END",
+    ),
+)
+
+MIGRATIONS: tuple[Migration, ...] = (_V1, _V2, _V3, _V4, _V5, _V6, _V7)
 SCHEMA_VERSION = MIGRATIONS[-1].version

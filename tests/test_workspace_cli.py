@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 
 import httpx
 import pytest
@@ -64,7 +65,7 @@ async def test_cli_only_registers_workspace_with_explicit_grant(tmp_path, monkey
     state = AgentState(goal="Read a fact")
     code = await cli._execute(
         state,
-        RuntimeConfig(),
+        RuntimeConfig(fewer_tools=False),  # Which tools exist, not which are described first.
         model="mock",
         base_url="http://local/v1",
         artifact_root=tmp_path / "runs",
@@ -74,7 +75,7 @@ async def test_cli_only_registers_workspace_with_explicit_grant(tmp_path, monkey
     )
     assert code == 0
     names = [tool["name"] for tool in requests[0]["tools"]]
-    assert len(names) == (14 if enabled else 11)
+    assert len(names) == 11 + (4 if sys.platform == "linux" else 3) * enabled
     assert ("workspace.read" in names) is enabled
     if enabled:
         assert state.completion.verification == "evidence_bound"

@@ -11,6 +11,7 @@ import asyncio
 import dataclasses
 import json
 import math
+import shutil
 import threading
 import time
 from collections import deque
@@ -23,13 +24,15 @@ from typing import Any, Protocol
 from pydantic import ValidationError
 
 from zoro import approval_view, powers
+from zoro.agent.offer import MORE
 from zoro.agent.runtime import RuntimeConfig
-from zoro.agent.state import MEMORY_RECALL_ID, AgentState, Status
+from zoro.agent.state import MEMORY_RECALL_ID, MEMORY_RECALL_TOOL, AgentState, Status
 from zoro.autonomy.away import AwayApproval, AwayRegistry
 from zoro.autonomy.gate import GateMode, GateOutcome, WriteGate, site_of
 from zoro.autonomy.scheduler import Fire
 from zoro.autonomy.service import AutonomyService
 from zoro.contracts import exception_chain
+from zoro.engines.base import engine_of
 from zoro.intelligence.generative.writing import WRITING
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.replay import SkillReplayProvider, replay_config, replay_goal
@@ -47,6 +50,11 @@ from zoro.policy.approvals import (
     resolve_target,
 )
 from zoro.product import NAME
+from zoro.quick import Quick, follow, understand
+from zoro.quick import local as quick_local
+from zoro.quick import run as quick_run
+from zoro.quick.local import QuickError
+from zoro.routing.fast_path import fast_config
 from zoro.session import Session, run_goal, write_state
 from zoro.shell.autonomy_panel import AutonomyPanel
 from zoro.shell.events import EventLog, clean, strip_direction
@@ -62,6 +70,7 @@ ARMING_S = 0.6  # Approve/deny input this soon after the card appears is ignored
 EXPIRY_S = 600.0  # An unanswered approval is denied after 10 minutes.
 NOTIFY_AFTER_S = 15.0  # A shorter task ends while the person is still looking.
 RESULT_LIMIT = 4000
+UNCHECKED = "From general knowledge, not checked"
 WRITING_EVERY_S = 0.1  # D161: the growing answer is shown at most ten times a second.
 STEP_LIMIT = 40  # Live step thread under the running task.
 RECENT_LIMIT = 8  # Finished tasks on the home profile ("done").
@@ -201,6 +210,9 @@ class ShellCore:
         self._restart_powers = False
         self.task_folder: Path | None = None  # Zoro's data folder: receipts, limits, Rewind.
         self._run_info: TaskRun | None = None
+        self.quick_on = True  # D176: 100 phrases, 0 wrong actions.
+        self._last_quick: Quick | None = None
+        self._timers = quick_local.Timers(self._rang)
         self._note: str | None = None  # What a rehearsal did to the real folder (D154).
         self.remote: RemoteHooks | None = None
         self.notify: Callable[[Notice], Awaitable[bool]] | None = None
@@ -221,6 +233,7 @@ class ShellCore:
         try:
             async with opener() as session:
                 self._session = session
+                session.tell = self.tell
                 given = self.given_folder  # From the command line.
                 if given is not None:
                     self._grant, self._grant_change = given
@@ -273,7 +286,16 @@ class ShellCore:
         target = self.memory.status_target(command)
         if target is not None:  # "status of <a project that exists>": answered locally (D95).
             return self._start_status(command, target)
-        if self._model_hub is not None and self._model_hub.view().get("selected") is None:
+        exact = self._quick(command) if self.quick_on and not rehearse else None
+        self._last_quick = None  # "Again" is about the last action only.
+        if exact is not None:
+            self._last_quick = exact[0]
+            if exact[1] is None:
+                return self._start_quick(command, exact[0])
+        saved = self.memory.shortcut(command) if exact is None and not rehearse else None
+        if exact is not None or saved is not None:
+            pass
+        elif self._model_hub is not None and self._model_hub.view().get("selected") is None:
             return self._refuse("Choose a model first: open the model menu under the message box")
         try:
             if not command.strip():
@@ -293,6 +315,24 @@ class ShellCore:
         self._phase = "thinking"
         self._step("think", status_lines.fixed("thinking", self.companion))
         self._log.add("submitted", command)
+        if exact is not None:  # The same `_run`, policy and cards; only the proposer differs.
+            session = dataclasses.replace(
+                self._session, model=exact[1], config=fast_config(self._session.config)
+            )
+            work = self._run(state, session, scope=scope, mode=Mode(mode), seed=False)
+            self._task = asyncio.get_running_loop().create_task(work)
+            return self._publish()
+        if saved is not None:  # D179: the same `_run`; the saved steps go before the model.
+            self._skill_run = (saved[0].skill_id, saved[0].version)
+            work = self._run(
+                state,
+                skill=self._skill_run,
+                scope=scope,
+                prepare=lambda: self._with_shortcut(saved, scope),
+                mode=Mode(mode),
+            )
+            self._task = asyncio.get_running_loop().create_task(work)
+            return self._publish()
         attempt = self.routing.begin(command, scope) if self.routing is not None else None
         if attempt is not None:  # D119: the same `_run`; only the session's model differs.
             routing, session = self.routing, self._session
@@ -335,6 +375,21 @@ class ShellCore:
         return "I need your OK on the computer." if self._pending else "I am working on it."
 
     def _start_status(self, command: str, target: tuple[str, str]) -> None:
+        async def work() -> tuple[str, str, str]:
+            name, answer = await self.memory.status_answer(target[0])
+            line = templates.notice("project_status", self.companion, project=name)
+            return f"Status of {clean(name)}", line, answer
+
+        self._start_local(command, work, "That project could not be read", "project_status")
+
+    def _start_local(
+        self,
+        command: str,
+        work: Callable[[], Awaitable[tuple[str, str, str]]],
+        trouble: str,
+        code: str,
+    ) -> None:
+        """Answered by Zoro's own code: no model, no tool. `work` gives text, line and answer."""
         state = AgentState(goal=clean(command)[:200] or "status")
         self.memory.dismiss("a task started")
         self.memory.clear_offer()
@@ -344,25 +399,30 @@ class ShellCore:
         self._phase = "thinking"
         self._step("think", status_lines.fixed("thinking", self.companion))
         self._log.add("submitted", command)
-        self._task = asyncio.get_running_loop().create_task(self._status_of(state, target[0]))
+        self._task = asyncio.get_running_loop().create_task(self._local(state, work, trouble, code))
         self._publish()
 
-    async def _status_of(self, state: AgentState, project_id: str) -> None:
-        """No model, no tools: the answer is read from that one project's records."""
-        companion = self.companion
+    async def _local(
+        self,
+        state: AgentState,
+        work: Callable[[], Awaitable[tuple[str, str, str]]],
+        trouble: str,
+        code: str,
+    ) -> None:
+        companion, spoken = self.companion, trouble
         try:
-            name, answer = await self.memory.status_answer(project_id)
-            line = templates.notice("project_status", companion, project=name)
+            text, line, answer = await work()
             self._result = {
                 "status": "completed",
                 "verification": None,
-                "text": f"Status of {clean(name)}",
+                "text": text,
                 "line": line,
                 "answer": answer[:RESULT_LIMIT],
                 "files": [],
             }
             self._phase, step = "done", ("done", status_lines.fixed("done", companion))
-            self._log.add("finished", f"status of {clean(name)} (from that project only)")
+            self._log.add("finished", f"{text} (no model)")
+            spoken = answer
         except asyncio.CancelledError:
             self._phase, step = "idle", ("fail", status_lines.fixed("cancelled", companion))
             self._result = {
@@ -373,13 +433,13 @@ class ShellCore:
                 "answer": "",
                 "files": [],
             }
-        except Exception:
+        except Exception as exc:
             self._phase, step = "error", ("fail", status_lines.fixed("failed", companion))
             self._result = {
                 "status": "failed",
                 "verification": None,
-                "text": "That project could not be read",
-                "line": templates.notice("failed", companion, code="project_status"),
+                "text": str(exc) if isinstance(exc, QuickError) else trouble,
+                "line": templates.notice("failed", companion, code=code),
                 "answer": "",
                 "files": [],
             }
@@ -394,6 +454,54 @@ class ShellCore:
             }
         )
         self._publish()
+        from_phone, self._from_phone = self._from_phone, False
+        if from_phone and self.remote is not None:
+            self.remote.on_result(self._result["status"], spoken)
+        if self._voice is not None:
+            self._voice.on_result(self._result["status"], spoken)
+
+    # Exact commands (D176): no model.
+
+    def _quick(self, command: str) -> tuple[Quick, Any] | None:
+        """An exact command and, when it needs a tool, the provider that proposes the call."""
+        session = self._session
+        assert session is not None
+        allow = getattr(session.desktop, "allow", None)
+        entries = [allow.entry(name) for name in allow.names()] if allow is not None else []
+        asked = follow(command, self._last_quick) or understand(
+            command, {app.name: app.name for app in entries}
+        )
+        if asked is None:
+            return None
+        if asked.local:
+            return asked, None
+        proposer = quick_run.provider(
+            asked,
+            [spec.name for spec in session.registry.specs()],
+            {app.name: app.process for app in entries},
+        )
+        return None if proposer is None else (asked, proposer)
+
+    def _start_quick(self, command: str, asked: Quick) -> None:
+        async def work() -> tuple[str, str, str]:
+            answer = await quick_local.do(asked, self._timers, self._quick_status)
+            return "Done without a model", templates.notice("quick", self.companion), answer
+
+        self._start_local(command, work, "That did not work", "quick")
+
+    def _quick_status(self) -> str:
+        timers = self._timers.told() if self._timers.running else ""
+        return "I am free. Nothing is running." + (f"\n{timers}" if timers else "")
+
+    async def _rang(self, timer: Any) -> None:
+        text = f"Time is up: {timer.note}" if timer.note else "Your timer has ended."
+        self._log.add("timer", text)
+        self._toast_add(text)
+        self._publish()
+        if self.notify is not None:
+            self._spawn(self.notify(Notice.TIMER))
+        if self._voice is not None and self._task is None:
+            self._voice.on_result("completed", text)
 
     def start_skill(self, ready: Replay) -> None:
         """Replay a saved skill as an ordinary task (D93). No model is involved: a provider that
@@ -410,10 +518,7 @@ class ShellCore:
             raise MemoryRefused("Finish teaching first")
         if self.memory.switching:
             raise MemoryRefused("Switching project; try again in a moment")
-        provider = SkillReplayProvider(ready, [spec.name for spec in session.registry.specs()])
-        replaying = dataclasses.replace(
-            session, model=provider, config=replay_config(ready, session.config)
-        )
+        replaying = self._first(session, ready)
         state = AgentState(goal=replay_goal(ready))
         browser = session.browser
         if hasattr(browser, "artifact_dir"):
@@ -431,6 +536,27 @@ class ShellCore:
         self._task = asyncio.get_running_loop().create_task(
             self._run(state, replaying, self._skill_run, scope)
         )
+        self._publish()
+
+    def _first(self, session: Session, ready: Replay) -> Session:
+        names = [spec.name for spec in session.registry.specs()]
+        chosen = self._model_hub is None or self._model_hub.view().get("selected") is not None
+        provider = SkillReplayProvider(ready, names, hand_over=chosen)
+        config = replay_config(ready, session.config)
+        return dataclasses.replace(session, first=(provider, config, self._differs))
+
+    async def _with_shortcut(self, saved: Any, scope: str | None) -> Session:
+        session = self.session
+        ready = await self.memory.ready_shortcut(saved, scope)
+        if ready is None:
+            return session  # It was changed or switched off meanwhile: an ordinary task.
+        self._step("think", f"Using your shortcut “{clean(ready.name)}”, without a model")
+        self._publish()
+        return self._first(session, ready)
+
+    def _differs(self, why: str) -> None:
+        self._step("think", f"{why}. Your model goes on from here")
+        self._log.add("shortcut", f"handed over: {why}")
         self._publish()
 
     # Phase 7: starting planned runs (D100, D101). All of them are ordinary tasks.
@@ -514,6 +640,14 @@ class ShellCore:
         if service is None or not self.idle():
             return "failed"
         schedule, session = fire.schedule, self.session
+        if engine_of(session.model) is not None:
+            # D173: a plan for a person at the keyboard is not used while nobody is there.
+            self._log.add(
+                "refused",
+                f"{schedule.name}: it did not run. Scheduled tasks do not use a subscription "
+                "program. Choose an API key or a model on this computer for them",
+            )
+            return "failed"
         scope = schedule.project_id
         if scope is not None:
             memory = self.memory.service
@@ -787,6 +921,7 @@ class ShellCore:
         if self._quitting:
             return
         self._quitting = True
+        self._timers.cancel()
         self.memory.dismiss("quit")
         self._ui.begin_shutdown()
         self._log.add("quit", "Shutting down")
@@ -916,6 +1051,45 @@ class ShellCore:
         if self._signing_in:
             return self._refuse("Finish the sign-in in your browser first")
         self._spawn(self._chatgpt(hub, sign_in))
+
+    def engine_sign_in(self, name: str) -> None:
+        """Opens the vendor's own sign-in in the person's terminal (D173). Zoro starts it and
+        looks away: what is typed or shown there is never read. `name` picks from a fixed list."""
+        engine = getattr(self._model_hub, "engines", {}).get(name)
+        command = engine.sign_in() if engine is not None else []
+        if not command:
+            return self._refuse("Install that program from its own website first")
+        terminal = shutil.which("xdg-terminal-exec")
+        if terminal is None:
+            shown = " ".join([Path(command[0]).name, *command[1:]])
+            return self._refuse(f"Open a terminal and run: {shown}")
+        self._spawn(self._engine_sign_in([terminal, *command]))
+
+    async def _engine_sign_in(self, command: list[str]) -> None:
+        nothing = asyncio.subprocess.DEVNULL
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *command, stdin=nothing, stdout=nothing, stderr=nothing, start_new_session=True
+            )
+            await process.wait()
+        except OSError:
+            return self._refuse("The terminal could not be opened")
+        await self.check_engines()
+
+    def engine_allow(self, name: str) -> None:
+        """The person looked at what appeared in that program's settings folder (D181)."""
+        engine = getattr(self._model_hub, "engines", {}).get(name)
+        if engine is not None:
+            self._spawn(self._engine_allow(engine))
+
+    async def _engine_allow(self, engine: Any) -> None:
+        await asyncio.to_thread(engine.allow)
+        await self.check_engines()
+
+    async def check_engines(self) -> None:
+        if hasattr(self._model_hub, "engine_status"):
+            await self._model_hub.engine_status()
+            self._publish()
 
     async def _chatgpt(self, hub: Any, sign_in: bool) -> None:
         import webbrowser
@@ -1353,7 +1527,7 @@ class ShellCore:
             info = None
             if self.task_folder is not None:
                 info = await self._begin_task(state, active, mode)
-                if skill is None and resume is None:
+                if (skill is None or active.first is not None) and resume is None:
                     active = info.wrap(active)
 
             async def run(on: Session, ask: Any) -> None:
@@ -1491,6 +1665,13 @@ class ShellCore:
             self._result = {"status": "completed", "verification": label}
             kind = "done_verified" if label == "evidence_bound" else "done_unverified"
             line = templates.notice(kind, companion)
+            looked = any(
+                o.data is not None and o.tool not in (MEMORY_RECALL_TOOL, MORE, "shortcut.steps")
+                for o in state.observations
+            )
+            if label != "evidence_bound" and not looked and not replayed:
+                # D177: nothing was read for this answer, and the person is told so.
+                line, self._result["unchecked"] = UNCHECKED, True
             self._phase, step = "done", ("done", status_lines.fixed("done", companion))
         elif state.status == Status.CANCELLED:
             text = "Task cancelled; nothing more will run"

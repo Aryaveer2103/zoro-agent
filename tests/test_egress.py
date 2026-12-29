@@ -145,3 +145,12 @@ def test_helper_pages_share_the_session_after_takeover(tool):
     assert not private_read(task)
     assert private_read(task, signed_in=True)
     assert carries_out(opens(destination), task, signed_in=True) == [destination]
+
+
+def test_opening_tools_is_not_reading_and_a_found_file_gives_its_addresses():
+    news = ToolCall(name="browser.navigate", arguments={"url": "https://www.bbc.co.uk/news"})
+    assert carries_out(news, state(("tools.more", {"now_available": ["browser.click"]}))) == []
+    help_page = ToolCall(name="browser.navigate", arguments={"url": "https://bank.example/help"})
+    found = ("workspace.find", {"found": [{"path": "a", "line": "see https://bank.example/help"}]})
+    assert carries_out(help_page, state(("tools.more", {}), found)) == []
+    assert carries_out(news, state(found)) == ["https://www.bbc.co.uk/news"]

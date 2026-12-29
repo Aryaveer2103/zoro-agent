@@ -1,9 +1,10 @@
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import cast
 from uuid import uuid4
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, JsonValue, ValidationError
 
 from zoro.contracts import JsonObject, Model, Picture
 from zoro.policy.risk import ActionRisk
@@ -13,6 +14,25 @@ class ToolCall(Model):
     id: str = Field(default_factory=lambda: uuid4().hex)
     name: str = Field(min_length=1, max_length=100)
     arguments: JsonObject = Field(default_factory=dict)
+
+
+def lean(schema: JsonValue) -> JsonValue:
+    """An argument schema without Pydantic's generated titles, which only cost tokens."""
+    if isinstance(schema, list):
+        return [lean(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    return {
+        key: {name: lean(value) for name, value in inner.items()}
+        if key in {"properties", "$defs"} and isinstance(inner, dict)
+        else lean(inner)
+        for key, inner in schema.items()
+        if key != "title" or not isinstance(inner, str)
+    }
+
+
+def lean_schema(arguments: type[BaseModel]) -> JsonObject:
+    return cast(JsonObject, lean(arguments.model_json_schema()))
 
 
 class ToolSpec(Model):
@@ -120,7 +140,7 @@ class Tool[Args: BaseModel, Result: BaseModel]:
         return ToolSpec(
             name=self.name,
             description=self.description,
-            arguments=self.arguments.model_json_schema(),
+            arguments=lean_schema(self.arguments),
             result=self.result.model_json_schema(),
             risk=self.risk,
             idempotent=self.idempotent,

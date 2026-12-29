@@ -57,3 +57,14 @@ def offline_secret_service(request, monkeypatch):
         )
 
     monkeypatch.setattr(secrets, "_keyring_class", disabled)
+
+
+@pytest.fixture(autouse=True)
+def no_real_agent_program(monkeypatch, tmp_path):
+    """D173: no default test starts the owner's own Claude Code. Tests give a stand-in's path."""
+    from zoro.engines import orders
+    from zoro.engines.claude_code import ClaudeCode
+
+    real = ClaudeCode.find
+    monkeypatch.setattr(ClaudeCode, "find", lambda self: real(self) if self._program else None)
+    monkeypatch.setattr(orders, "record_path", lambda: tmp_path / "engines-left.json")

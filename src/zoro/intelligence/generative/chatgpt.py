@@ -644,6 +644,7 @@ class ChatGPTProvider(ResponsesProvider):
                 provider="chatgpt",
                 model=self.model,
                 input_tokens=tokens.prompt_tokens,
+                cached_input_tokens=tokens.cached_tokens,
                 output_tokens=tokens.completion_tokens,
                 latency_ms=(perf_counter() - start) * 1000,
             ),

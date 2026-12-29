@@ -41,6 +41,8 @@ class RHarness:
             else {"fake:fast": Recorder(finish("fast answer")), "fake:strong": Recorder()}
         )
         self.core.set_model_hub(self.hub)
+        # These tests are about the opt-in routes; test_quick_shell.py has the exact commands.
+        self.core.quick_on = False
         if settings is not None:
             self.core.routing = RoutingPanel(
                 self.core, self.log, Router(settings, lambda: self.hub)

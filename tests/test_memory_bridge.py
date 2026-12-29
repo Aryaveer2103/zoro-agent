@@ -80,6 +80,7 @@ def test_the_bridge_has_the_twenty_old_functions_plus_exactly_two_and_phase_seve
     assert sorted(window._functions) == sorted(
         [*TWENTY, "memory", "memory_decide", "autonomy", "knights", "ask_again", "rewind"]
         + ["talk", "layout", "chatgpt", "power"]  # D165
+        + ["engine_sign_in", "engine_allow"]  # D173
     )
 
 

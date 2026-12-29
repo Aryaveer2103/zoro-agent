@@ -195,6 +195,23 @@ def answer(tool: str, arguments: dict[str, JsonValue], data: dict[str, Any]) -> 
         where = _quoted(data.get("path", arguments.get("path", ".")))
         more = "" if data.get("complete", True) else " The list is not complete."
         return _clip(f"{len(names)} entries in {where}: " + ", ".join(names) + "." + more)
+    if tool == "workspace.find":
+        found = data.get("found")
+        rows = [r for r in found if isinstance(r, dict)] if isinstance(found, list) else []
+        words = _quoted(data.get("words", arguments.get("words", "")))
+        if not rows:
+            if not data.get("complete", True):
+                return f"I found no file with {words}, but I could not look into every file here."
+            return (
+                f"No file here has {words} in its name or text. If you did not mean a file, say "
+                "where to look, for example: on the web."
+            )
+        lines = [
+            _quoted(r.get("path", "")) + (f": {_quoted(r['line'], 200)}" if r.get("line") else "")
+            for r in rows
+        ]
+        more = "" if data.get("complete", True) else "\nThere may be more; I stopped looking."
+        return _clip(f"{len(rows)} found for {words}:\n" + "\n".join(lines) + more)
     if tool == "workspace.read":
         text = data.get("text")
         body = text if isinstance(text, str) else ""
@@ -205,7 +222,11 @@ def answer(tool: str, arguments: dict[str, JsonValue], data: dict[str, Any]) -> 
     if tool == "desktop.list_windows":
         windows = data.get("windows")
         count = len(windows) if isinstance(windows, list) else 0
-        return f"{count} open windows."
+        rows = windows if isinstance(windows, list) else []
+        titles = [_quoted(w.get("title", ""), 80) for w in rows if isinstance(w, dict)]
+        return _clip(f"{count} open windows." + "".join(f"\n{t}" for t in titles))
+    if tool == "desktop.focus_window":
+        return "It is in front now."
     if tool == "workspace.undo":
         return "Undid the last file change."
     return f"Done: {tool}."

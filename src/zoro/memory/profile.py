@@ -14,7 +14,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-from zoro.memory import privacy, scan, schema
+from zoro.memory import privacy, scan, schema, shortcuts
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.ids import check_id, new_id
 from zoro.memory.search import check_page, check_query, compact_index, fts_any, fts_query
@@ -462,6 +462,7 @@ class Recall:
     held_back: int  # How many stored items were withheld as instructions (never their text).
     size: int  # Bytes of the items as sent.
     scope_label: str
+    notes: tuple[str, ...] = ()  # Short notes about the apps the goal names (D179).
 
     def as_data(self) -> dict[str, Any]:
         """The only form that ever reaches a model: labelled data with no IDs to cite or target."""
@@ -470,6 +471,7 @@ class Recall:
             "scope": self.scope_label,
             "items": [{"text": i.text, "by": i.by, "date": i.date} for i in self.items],
             "held_back": self.held_back,
+            **({"app_notes": list(self.notes)} if self.notes else {}),
         }
 
 
@@ -525,7 +527,9 @@ def recall(
             continue  # Whole items only: a shorter one later may still fit.
         chosen.append(item)
         size += cost
-    return Recall(tuple(chosen), held, size, scope_label)
+    known = shortcuts.for_goal(conn, goal, scope)
+    notes = tuple(n for n in known if scan.injection_reason(n) is None)
+    return Recall(tuple(chosen), held, size, scope_label, notes)
 
 
 def remembered(conn: sqlite3.Connection, scope: str | None, limit: int) -> list[dict[str, Any]]:

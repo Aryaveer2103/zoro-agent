@@ -649,7 +649,7 @@
     var status = kit.h("p", { class: "empty", id: "skill-status", role: "status", text: s.status });
     var detail = kit.h("section", { class: "panel mdetail", id: "skill-detail", "aria-label": "Skill" });
     body.appendChild(
-      kit.h("div", { class: "memory-grid" }, [kit.h("div", {}, [offerBox, form, status, list, more]), detail])
+      kit.h("div", { class: "memory-grid" }, [kit.h("div", {}, [offerBox, form, status, list, more, appNotes()]), detail])
     );
     paintRows();
     paintDetail();
@@ -727,6 +727,57 @@
       more.hidden = !s.more;
     }
 
+    // Short notes per app (D179). Only a checked success or the person makes one.
+    function appNotes() {
+      var box = kit.h("section", { class: "panel", id: "app-notes" }, [kit.h("h2", { text: "Notes about apps" })]);
+      var rows = kit.h("ul", { class: "mlist" });
+      var app = kit.h("input", { class: "input", id: "note-app", maxlength: "60", placeholder: "App or site", "aria-label": "App or site" });
+      var text = kit.h("input", { class: "input", id: "note-text", maxlength: "120", placeholder: "For example: save is Ctrl+S here", "aria-label": "Note" });
+      function change(action, params) {
+        return ask(action, params).then(function (answer) {
+          if (!answer.ok) {
+            return failed(answer);
+          }
+          paint();
+          return answer;
+        });
+      }
+      function paint() {
+        ask("note.list").then(function (answer) {
+          if (!answer.ok) {
+            return;
+          }
+          kit.clear(rows);
+          answer.data.notes.forEach(function (note) {
+            var field = kit.h("input", { class: "input", maxlength: "120", value: note.note, "aria-label": "Note about " + note.app });
+            rows.appendChild(kit.h("li", { class: "field" }, [
+              kit.textOf(note.app + (note.by === "task" ? " · learned" : " · yours"), kit.h("span", { class: "mmeta" })),
+              field,
+              kit.h("div", { class: "task-controls" }, [
+                button("Save", function () { change("note.edit", { id: note.id, note: field.value }); }),
+                button("Delete", function () { change("note.delete", { id: note.id }); }),
+              ]),
+            ]));
+          });
+          if (!answer.data.notes.length) {
+            rows.appendChild(kit.h("li", { class: "empty", text: "None yet." }));
+          }
+        });
+      }
+      box.appendChild(rows);
+      box.appendChild(app);
+      box.appendChild(text);
+      box.appendChild(button("Add a note", function () {
+        change("note.add", { app: app.value, note: text.value }).then(function (answer) {
+          if (answer) {
+            app.value = text.value = "";
+          }
+        });
+      }, { id: "note-add" }));
+      paint();
+      return box;
+    }
+
     function paintDetail() {
       kit.clear(detail);
       var skill = s.detail;
@@ -767,6 +818,12 @@
             detail.appendChild(kit.h("div", { class: "field" }, [kit.h("label", { for: "param-" + param.name, text: param.name + (param.description ? " — " + param.description : "") }), field]));
           });
         }
+        var phrases = kit.h("textarea", { class: "input note", id: "skill-phrases", maxlength: "800", "aria-label": "Sentences that start it, one per line", placeholder: "For example: search {text_1} in the shop" });
+        phrases.value = (skill.plan.phrases || []).join("\n");
+        phrases.disabled = old;
+        detail.appendChild(kit.h("h3", { text: "Starts when I read" }));
+        detail.appendChild(phrases);
+        detail.appendChild(kit.h("p", { class: "help", text: "One whole sentence per line. A {name} stands for what changes. Then no model is needed." }));
         var actions = kit.h("div", { class: "task-controls" });
         if (!old) {
           actions.appendChild(
@@ -789,7 +846,7 @@
               Object.keys(inputs).forEach(function (key) {
                 defaults[key] = inputs[key].value === "" ? null : inputs[key].value;
               });
-              ask("skill.edit", { id: skill.id, name: name.value, description: description.value, defaults: defaults }).then(function (answer) {
+              ask("skill.edit", { id: skill.id, name: name.value, description: description.value, defaults: defaults, phrases: phrases.value.split("\n").filter(function (line) { return line.trim(); }) }).then(function (answer) {
                 if (!answer.ok) {
                   return failed(answer);
                 }

@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -94,7 +95,11 @@ async def test_closed_capability_is_not_reopened_and_risk_is_registered(tmp_path
     capability = await WorkspaceCapability.open(tmp_path)
     registry = ToolRegistry()
     register_workspace_tools(registry, capability)
-    assert [s.name for s in registry.specs()] == ["workspace.read", "workspace.list"]
+    assert [s.name for s in registry.specs()] == [
+        "workspace.read",
+        "workspace.list",
+        *(["workspace.find"] if sys.platform == "linux" else []),
+    ]
     assert all(s.risk.value == "read" for s in registry.specs())
     await capability.aclose()
     with pytest.raises(ToolError) as error:

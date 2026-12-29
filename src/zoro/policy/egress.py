@@ -18,9 +18,10 @@ if TYPE_CHECKING:
     from zoro.agent.state import AgentState
 
 MEMORY = "memory.recall"
+_OPENED = "tools.more"  # Shows only names of Zoro's own tools.
 _OPENS = frozenset({"browser.navigate", "browser.tab", "web.read"})
 _PUBLIC = ("web.", "browser.")
-_FILES = frozenset({"workspace.read", "workspace.list", "documents.read"})
+_FILES = frozenset({"workspace.read", "workspace.list", "workspace.find", "documents.read"})
 _END = ".,;:!?)]}"
 _URL = re.compile(r"https?://[^\s\"'<>\\`{}|^\u0000-\u0020]+", re.IGNORECASE)
 _HOST = re.compile(r"(?<![\w@./-])(?:[a-z0-9-]+\.)+[a-z]{2,24}(?::\d{1,5})?(?:/[^\s\"'<>]*)?", re.I)
@@ -54,7 +55,7 @@ def carries_out(call: ToolCall, state: "AgentState", *, signed_in: bool = False)
 def private_read(state: "AgentState", *, signed_in: bool = False) -> bool:
     """Whether this task has seen anything but public pages and memory. Unknown tools count."""
     return any(
-        o.tool != MEMORY and (signed_in or not o.tool.startswith(_PUBLIC))
+        o.tool not in (MEMORY, _OPENED) and (signed_in or not o.tool.startswith(_PUBLIC))
         for o in state.observations
         if o.data is not None
     )
@@ -98,7 +99,7 @@ def _given(state: "AgentState") -> set[str]:
             if seen.data is not None and call.name in _OPENS:
                 given |= written
             invented |= written - given
-        if seen.data is None or seen.tool == MEMORY:
+        if seen.data is None or seen.tool in (MEMORY, _OPENED):
             continue
         if seen.tool.startswith(_PUBLIC) or (seen.tool in _FILES and untouched):
             given |= _found(_texts(seen.data)) - invented

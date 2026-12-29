@@ -107,6 +107,24 @@ class WorkspaceListArgs(Model):
     _path_bytes = field_validator("path")(path_bytes)
 
 
+class WorkspaceFindArgs(Model):
+    words: str = Field(min_length=2, max_length=80)
+
+
+class WorkspaceFound(Model):
+    path: str
+    line: str | None = None  # The first line that has the words.
+    starts: str | None = None  # Its name has them: the first 400 bytes of it,
+    whole: bool = False  # which are all of it.
+
+
+class WorkspaceFindResult(Model):
+    words: str
+    found: list[WorkspaceFound]
+    complete: bool
+    untrusted: Literal[True] = True
+
+
 class WorkspaceReadResult(Model):
     path: str = Field(min_length=1, max_length=128)
     version: str = Field(min_length=64, max_length=64)

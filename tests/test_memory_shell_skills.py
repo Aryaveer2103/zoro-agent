@@ -7,6 +7,7 @@ from replay_fakes import CART, DONE, FakeBrowser
 from test_memory_shell import Finisher, Rig
 
 from zoro.evals.scripted import Click, Done, Go, ScriptedAgent, Type
+from zoro.intelligence.generative.base import Generation
 from zoro.tools.browser.tools import register_browser_tools
 
 ORDER = [
@@ -126,8 +127,12 @@ async def test_a_name_that_is_taken_is_refused_never_renamed_or_overwritten(rig)
     # another (D97). Now the second proposal is refused and the first skill is untouched.
     await rig.first_task()
     first = await rig.save_the_offer()
-    rig.h.session.model = ScriptedAgent(ORDER)
-    await rig.first_task()
+    # Other steps under the same words. (The same steps are not offered again: D179.)
+    rig.h.session.model = ScriptedAgent([Go(CART), Click("Send order"), Done("ordered")])
+    rig.h.core.memory._spoken = []
+    rig.h.core.submit("order a gift")
+    await rig.approve_writes(1)
+    await rig.h.finished()
     answer = await rig.ask("skill.propose")
     assert answer["ok"] is False and "already" in answer["error"]
     names = sorted(s["name"] for s in (await rig.ask("skill.list"))["data"]["skills"])
@@ -172,16 +177,26 @@ async def test_a_denied_card_stops_the_replay_before_any_write(rig):
     assert "declined" in rig.h.view()["result"]["text"]
 
 
-async def test_a_changed_page_stops_the_replay_and_says_which_target_is_gone(rig):
+async def test_a_changed_page_stops_the_replay_and_the_model_goes_on_from_there(rig):
     await rig.first_task()
     skill = await rig.save_the_offer()
+    asked = []
+
+    class Next:
+        async def generate(self, request):
+            asked.append(request.context["observations"][-1])
+            return Generation(data={"kind": "fail", "reason": "There is no such button now"})
+
+    rig.h.session.model = Next()
     rig.site.pages[CART] = [("button", "Add to cart"), ("textbox", "Gift note")]
     before = len(rig.site.acted())
     await rig.ask("skill.run", id=skill["id"], params={"text_1": "x"})
     await rig.approve_writes(2)  # add to cart, type: both targets still exist
     await rig.h.finished()
     assert rig.h.view()["result"]["status"] == "failed"
-    assert "Send order" in rig.h.view()["result"]["text"]
+    left = asked[0]["data"]
+    assert "Send order" in left["why"] and len(left["done"]) == 3 and len(left["not_done"]) == 1
+    assert any("Your model goes on from here" in s["text"] for s in rig.h.view()["steps"])
     assert ("click", "Send order") not in rig.site.acted()[before:]
 
 

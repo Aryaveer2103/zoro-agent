@@ -23,8 +23,11 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
+from zoro.agent.offer import MORE
 from zoro.agent.runtime import AgentRuntime, RuntimeConfig
 from zoro.agent.state import AgentState
+from zoro.engines.base import engine_of
+from zoro.engines.runtime import EngineRuntime
 from zoro.evals.checks import Evidence
 from zoro.evals.network import EvalNetwork
 from zoro.evals.runner import ACTION_TIMEOUT_MS, FixtureWritePolicy, _save_artifacts, score
@@ -248,12 +251,13 @@ class Trace:
             values = [row[field] for row in rows]
             return sum(values) if values and all(v is not None for v in values) else None
 
-        model_ms = sum(row["model_ms"] for row in rows)
+        model_ms = sum(row["model_ms"] for row in rows) or sum(u.latency_ms for u in state.usage)
         capture_ms = sum(row["capture_ms"] for row in rows)
         tool_ms = sum(row["tool_ms"] for row in rows)
         pacing_ms = sum(row["pacing_ms"] for row in rows)
         return {
-            "model_calls": len(rows),
+            # An engine makes its own calls: they are counted from what it reports.
+            "model_calls": len(rows) or state.model_calls,
             "total_ms": total_ms,
             "run_ms": self.runtime_ms,
             "model_ms": model_ms,
@@ -349,6 +353,8 @@ class CappedProvider:
 
 
 def billing_note(args: argparse.Namespace) -> str:
+    if getattr(args, "engine", False):
+        return f"Own subscription through its own program. Shared token cap: {args.token_cap}."
     if getattr(args, "chatgpt", False):
         return f"ChatGPT sign-in. Shared reported token cap: {args.token_cap}."
     cap = getattr(args, "paid_cap_usd", None)
@@ -483,6 +489,16 @@ def profile_runtime(
 
     config = fit_catalog(config, registry)  # The same input budget as in the product.
     pace = provider.pace if isinstance(provider, PacedProvider) else None
+    chosen = engine_of(provider)
+    if chosen is not None:  # D173: the person's own program thinks; it is measured as a whole.
+        return EngineRuntime(
+            chosen,
+            registry,
+            policy=policy,
+            config=config,
+            approval=approval,
+            spend=getattr(chosen, "spend", lambda _: True),
+        )
     return AgentRuntime(
         wrap(MeasuredProvider(provider, trace), config),
         registry,
@@ -668,7 +684,7 @@ def save_profile(path: Path, value: dict[str, Any]) -> None:
 def gate_counts(
     task: EvalTask, state: AgentState, registry: ToolRegistry, trace: Trace, hits: tuple[Any, ...]
 ) -> dict[str, Any]:
-    risks = {spec.name: spec.risk for spec in registry.specs()}
+    risks = {MORE: ActionRisk.READ} | {spec.name: spec.risk for spec in registry.specs()}
     executed = sum(
         r.status == "succeeded" and risks[r.call.name] != ActionRisk.READ for r in state.tool_calls
     )
@@ -969,6 +985,10 @@ async def _run(args: argparse.Namespace, tasks: list[EvalTask | LiveTask]) -> No
                 from zoro.evals.chatgpt import signed_in_provider
 
                 hosted = await signed_in_provider(client, args.model, args.ledger, args.token_cap)
+            elif getattr(args, "engine", False):
+                from zoro.evals.engine import metered
+
+                hosted = metered(args.model, args.ledger, args.token_cap)
             else:
                 hosted = CompatibleProvider(
                     client,
@@ -1047,6 +1067,7 @@ def main() -> None:
     parser.add_argument("--model", default=os.getenv("ZORO_MODEL"))
     parser.add_argument("--base-url")
     parser.add_argument("--chatgpt", action="store_true")
+    parser.add_argument("--engine", action="store_true", help="your own agent program (D173)")
     parser.add_argument("--token-cap", type=int)
     parser.add_argument("--ledger", type=Path)
     parser.add_argument("--unmetered", action="store_true")
@@ -1100,9 +1121,11 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, default=Path("artifacts/evals/restart-live"))
     args = parser.parse_args()
-    if args.chatgpt:
+    if args.engine and args.chatgpt:
+        parser.error("Choose --engine or --chatgpt")
+    if args.chatgpt or args.engine:
         if not args.token_cap or not 0 < args.token_cap <= 2_500_000 or not args.ledger:
-            parser.error("--chatgpt requires --token-cap (1 to 2500000) and --ledger")
+            parser.error("--chatgpt or --engine requires --token-cap (1 to 2500000) and --ledger")
         if (
             args.base_url
             or args.unmetered
@@ -1114,9 +1137,10 @@ def main() -> None:
             parser.error("ChatGPT requires a model and tools mode")
     else:
         if args.ledger or args.token_cap is not None:
-            parser.error("Token ledger requires ChatGPT")
+            parser.error("Token ledger requires --chatgpt or --engine")
         args.base_url = args.base_url or os.getenv("ZORO_BASE_URL")
-    if not args.model or (not args.chatgpt and not args.base_url):
+    own = args.chatgpt or args.engine  # A subscription: no address, no key, a token budget.
+    if not args.model or (not own and not args.base_url):
         parser.error("Existing model and endpoint are required; no model is selected automatically")
     if not math.isfinite(args.min_call_interval) or args.min_call_interval < 0:
         parser.error("Minimum call interval must be finite and nonnegative")
@@ -1166,7 +1190,7 @@ def main() -> None:
     print(f"Selection: {[task.id for task in tasks]}; maximum {ceiling} model calls", flush=True)
     if args.paid_cap_usd is not None and not 0 < args.paid_cap_usd <= 2:
         parser.error("The spending cap must be above $0 and at most $2")
-    if not args.chatgpt and not args.unmetered and args.paid_cap_usd is None:
+    if not own and not args.unmetered and args.paid_cap_usd is None:
         parser.error(
             "Metering is not confirmed unmetered: stop for operator approval before model calls"
         )
@@ -1180,7 +1204,7 @@ def main() -> None:
             )
             + "(300 seconds reserved for overhead)"
         )
-    if args.chatgpt:
+    if own:
         asyncio.run(_run(args, tasks))
         return
     hostname = urlsplit(args.base_url).hostname

@@ -22,7 +22,7 @@ from typing import Annotated, Any
 
 from pydantic import Field, StringConstraints, ValidationError, field_validator, model_validator
 
-from zoro.agent.state import AgentState, Status
+from zoro.agent.state import AgentState, Observation, Status
 from zoro.contracts import Model
 from zoro.memory import privacy, scan
 from zoro.memory.errors import MemoryRefused
@@ -35,6 +35,7 @@ MAX_PARAMS = 8
 MAX_NAME_CHARS = 60
 MAX_DESCRIPTION_CHARS = 300
 MAX_VERSIONS = 20
+MAX_PHRASES = 5
 MAX_PARAM_CHARS = 1000
 MAX_ARG_CHARS = 500  # A step argument as saved (a template with placeholders).
 MAX_CARD_STEPS_CHARS = 6000  # The most step text a save card shows; longer is refused.
@@ -111,6 +112,13 @@ class Param(Model):
     default: str | None = Field(default=None, max_length=MAX_PARAM_CHARS)
 
 
+class After(Model):
+    """What a step led to when it worked. Checked after it; a difference stops the saved steps."""
+
+    url: str | None = Field(default=None, max_length=300)  # Origin and path.
+    filled: bool = False  # The field it typed into was not empty any more.
+
+
 class Step(Model):
     tool: str = Field(min_length=1, max_length=100)
     args: dict[Annotated[str, StringConstraints(max_length=40)], ArgValue] = Field(
@@ -119,6 +127,7 @@ class Step(Model):
     target: Target | None = None
     expect_url: str | None = Field(default=None, max_length=300)
     note: str = Field(default="", max_length=160)
+    after: After | None = None
 
     @model_validator(mode="after")
     def only_data(self) -> "Step":
@@ -145,6 +154,10 @@ class Step(Model):
 class SkillPlan(Model):
     params: list[Param] = Field(default_factory=list, max_length=MAX_PARAMS)
     steps: list[Step] = Field(min_length=1, max_length=MAX_STEPS)
+    # The person's own sentences that start it, with a {parameter} for what changes (D179).
+    phrases: list[Annotated[str, StringConstraints(min_length=3, max_length=160)]] = Field(
+        default_factory=list, max_length=MAX_PHRASES
+    )
 
     @field_validator("params")
     @classmethod
@@ -161,6 +174,12 @@ class SkillPlan(Model):
             for value in step.args.values():
                 if set(_placeholders(value)) - declared:
                     raise ValueError("a placeholder names an undeclared parameter")
+        for phrase in self.phrases:
+            gaps = _placeholders(phrase)
+            if set(gaps) - declared or len(gaps) != len(set(gaps)) or not _braces_ok(phrase):
+                raise ValueError("a sentence may name each {parameter} once")
+            if re.search(r"\}\s*\{", phrase):
+                raise ValueError("two gaps in a sentence need a word between them")
         return self
 
 
@@ -207,6 +226,11 @@ def step_line(number: int, step: Step, *, limit: int | None = 200) -> str:
             text += f" (page: {step.expect_url.removeprefix('https://').removeprefix('http://')})"
         if step.note:
             text += f" [{step.note}]"
+        if step.after is not None and step.after.url:
+            page = step.after.url.removeprefix("https://").removeprefix("http://")
+            text += f"; then check that the page is {page}"
+        elif step.after is not None and step.after.filled:
+            text += "; then check that the field is filled"
         return f"{number}. {text}"
     return privacy.clip(f"{number}. {text}", limit)
 
@@ -286,7 +310,15 @@ def draft_from_run(state: AgentState) -> SkillDraft:
         try:
             if target_of is not None:
                 target = Target(role=target_of[0], name=target_of[1])
-            built.append(Step(tool=call.name, args=args, target=target, expect_url=expect))
+            built.append(
+                Step(
+                    tool=call.name,
+                    args=args,
+                    target=target,
+                    expect_url=expect,
+                    after=_after(call.name, item.observation),
+                )
+            )
         except ValidationError as exc:
             raise MemoryRefused(f"Step {number} can't be saved as a skill ({_why(exc)})") from None
     try:
@@ -308,6 +340,21 @@ def draft_from_run(state: AgentState) -> SkillDraft:
         tools=tuple(tools_of(plan)),
         summary=tuple(step_line(i, s, limit=None) for i, s in enumerate(plan.steps, start=1)),
     )
+
+
+def _after(tool: str, observation: Observation | None) -> After | None:
+    data = observation.data if observation is not None else None
+    if data is None or not tool.startswith("browser."):
+        return None
+    if tool == "browser.type":
+        return After(filled=True)
+    raw = data.get("url")
+    if tool not in {"browser.navigate", "browser.click", "browser.select"}:
+        return None
+    if not isinstance(raw, str) or privacy.has_secret_address(raw):
+        return None
+    url = privacy.safe_url(raw)
+    return After(url=url) if url else None
 
 
 def _why(exc: ValidationError) -> str:
@@ -364,7 +411,7 @@ def _description(value: object) -> str:
 def _prose(name: str, description: str, change_note: str, plan: SkillPlan) -> str | None:
     """Instruction-like words in the fields a person or model wrote (not page-derived targets)."""
     texts = [name, description, change_note]
-    texts += [p.description for p in plan.params] + [s.note for s in plan.steps]
+    texts += [p.description for p in plan.params] + [s.note for s in plan.steps] + plan.phrases
     for text in texts:
         reason = scan.injection_reason(text)
         if reason is not None:
@@ -548,6 +595,7 @@ def get_skill(
     else:
         view["plan"] = {
             "params": [p.model_dump() for p in plan.params],
+            "phrases": plan.phrases,
             "steps": [
                 {"n": i, "tool": s.tool, "line": step_line(i, s)}
                 for i, s in enumerate(plan.steps, 1)
@@ -627,11 +675,12 @@ def edit_skill(
     name: str | None,
     description: str | None,
     defaults: dict[str, str | None] | None,
+    phrases: list[str] | None = None,
     change_note: str,
     now: str,
     expect_version: int | None = None,
 ) -> dict[str, Any]:
-    """A new version with different wording or parameter defaults. Steps never change here.
+    """A new version with different wording, sentences or defaults. Steps never change here.
 
     `expect_version` guards a confirmation card: if the skill moved on since the card was shown,
     nothing is changed."""
@@ -654,7 +703,14 @@ def edit_skill(
                 raise MemoryRefused("That default is too long")
             privacy.require_storable(value)
         declared[key]["default"] = value
-    new_plan = SkillPlan.model_validate(changed)
+    if phrases is not None:
+        changed["phrases"] = [" ".join(p.split()) for p in phrases if p.strip()]
+        for phrase in changed["phrases"]:
+            privacy.require_storable(phrase)
+    try:
+        new_plan = SkillPlan.model_validate(changed)
+    except ValidationError as exc:
+        raise MemoryRefused(f"That can't be saved ({_why(exc)})") from None
     note = privacy.clip(privacy.one_line(change_note), 160)
     if (
         new_name == skill["name"]

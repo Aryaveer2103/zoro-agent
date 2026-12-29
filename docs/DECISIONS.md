@@ -1,5 +1,124 @@
 # Architectural decisions
 
+## 2026-12-29: D181 What the review before alpha.3 changed
+
+A fresh reviewer attacked everything since alpha.2 with working probes. Each finding became a failing test
+first.
+
+- **The program's settings folder.** Masks alone were not enough: a link was not covered, a covered file
+  that another session replaces loses its cover, and only known names were reported. Zoro now refuses to
+  start with a link or socket there, makes the folders that the program makes by itself so that they are
+  covered, and lets the kernel report every change. A cover that falls off stops the program. A new name
+  also switches the engine off until the person removes it or says that it is theirs. The reviewer proposed
+  a private copy of the sign-in file instead; Zoro never copies a sign-in, so that was not done. What
+  remains: between a replacement from outside and the stop there are some milliseconds.
+- **A program that dies** is started again once per task, told to the person and written into the record. It
+  gets what was done from Zoro's own record. This is no retry of a step: nothing that ran runs again by itself.
+- **False "done".** An answer beside an empty change counts only when that call is alone and has no other
+  argument. `done` counts only when the whole message is known and the call is its last.
+- **A "no" of any kind** (person, rule, write check, no answer) ends a shortcut, and the list of refusals goes
+  along to every model that goes on with a task.
+- **Evidence.** Opening more tools shows nothing, so it cannot be cited and does not count as having looked.
+- **Changed pages.** Lines that moved or repeat are told in order, with their neighbours.
+- **Shortcuts.** Steps whose button, link or address has a word of what was typed are not kept: another name
+  would open the wrong record. A sentence with a gap needs a word that says more than "add" or "search".
+- **Notes** need every sign of a control's name in the person's sentence, stay in their project and are
+  deleted with their task.
+- **File search** says when it could not look into something. File names such as `setup.info` are not sites.
+
+## 2026-12-29: D180 The background service only waits
+
+Zoro's window needs about 410 MB, most of it the web view, so it cannot be what runs all day. The service is
+another small program: only the standard library, no window, model, tool or key. It waits in one system call
+for a time or for the kernel's message that a folder changed. When a routine is due it starts Zoro's
+ordinary unattended run, which ends again. When a timer or a download is over it shows one of Zoro's fixed
+sentences. Whether a download is finished is decided by names, sizes and times; no content is read and no
+model is asked. Measured while waiting for a timer, a download, a routine and a folder: 13 MB (19 MB
+resident), no measurable processor time in 90 s. It is not part of alpha.3's settings yet.
+
+## 2026-12-29: D179 Learned shortcuts and notes per app
+
+A skill (D93) could be saved after one task and run from its own screen. Now code counts: the same tools
+on the same targets of the same pages are one kind of task, and after three successes Zoro offers it.
+
+- **Nothing typed is kept.** What was typed is cut out of the person's sentence; the sentence with a gap
+  is kept. Said again as a whole, with a short plain value in the gap, it starts the steps without a
+  model. A value that may hold a second wish ("Tom and Ann") goes to the model.
+- **A check after each step:** the page it leads to, or that the field is not empty any more. Only what was
+  the same in every run is checked.
+- **At the first difference the model goes on** from that step, in the same task, with the same policy and
+  cards, and the window says so. This replaces "a replay stops" of D93. A "no" still ends it.
+- Files and desktop apps are still not learnable: their steps hold file content or handles of one session.
+- **Notes per app** come from tasks with checked evidence, in Zoro's fixed sentences. A control is named
+  only when the person used the same word, so no page or app can write a note. A deleted note is not
+  learned again. At most 5 go with a task, and only for apps that its goal names.
+- Deleting a task from the history deletes what was counted from it.
+
+Measured with Haiku on a small local shop: 6.1 s and 4 calls with the model, 0.15 s and 0 calls after.
+The site answers at once, so on a slow site the difference is smaller.
+
+## 2026-12-29: D178 The answer may come with the last change
+
+After a file change that Zoro's own code had confirmed on disk, models used one to three more calls to
+look again and to say so. Four tools (`workspace.create`, `.edit`, `.organise`, `documents.create`) now
+take a `done` text: the answer, if this step ends the task. It counts only when every step of that
+message succeeded and the result is whole. After a no, an error or a partial result it is dropped. A
+click has no `done`: that a button was pressed does not show that something was achieved.
+
+## 2026-12-29: D177 When a model may answer without looking
+
+The base instruction allows an answer at once for ideas, writing and general knowledge that cannot have
+changed, and asks for tools for everything else. 15 fixed facts and 15 lookup questions were written
+first (`evals/knowledge.py`). Gate: 0 lookup questions answered without a tool. Haiku 5.5, Sonnet 5.6 and
+ChatGPT (gpt-6.2-sol): 0 of 45. One Sonnet run was first stopped by a false alarm of the engine and was
+repeated after the fix. An answer for which nothing was read says "From general knowledge, not checked"
+and has a "Check it" button.
+
+## 2026-12-29: D176 Exact commands need no model
+
+A whole command that matches a fixed form runs without a model: apps, sites, files, windows, undo,
+timers, sound, media keys, clock, battery, status. 100 phrases were written before the parser and 32
+follow-ups ("again", "undo that") before their part: 0 wrong actions. One author wrote both, so this is
+not an independent test.
+
+- Whatever needs a tool runs as one ordinary call: same policy, same card, same journal. "Again" asks again.
+- Timers, sound and media keys run without a card. No model, page or file can reach them: they are not
+  tools. They touch no file, account or page and are undone by the opposite word.
+- `workspace.find` came with it: by name or text, inside the folder, through the same checks as reading.
+
+## 2026-12-29: D175 Send less
+
+Tool descriptions were about 75% of every call. Now code picks groups of tools from the words of the
+goal, and `tools.more` opens others. The words give no permission: policy and cards are unchanged, and a
+tool that was not described still works if it is named.
+
+- What only grows comes first in the prompt, so that a service's prompt cache can help.
+- A page has one line per element, and an engine is told only what changed on a page it has seen.
+- A rough map before a long page was considered and not built: a page view is already capped at 6,000
+  characters, and one more call costs more than that. Longer pages are searched in the kept reading.
+- Schemas no longer carry titles, which no model was sent anyway.
+
+Measured on ten fixed tasks (`scripts/bench_everyday.py`), two runs after, one before, 10 of 10 each time:
+ChatGPT 79,787 tokens before, 22,983 and 30,024 after; 33 calls before, 19 and 23 after. Claude Code with
+Haiku 145,620 before, 62,613 and 57,520 after; 28 calls before, 25 and 22 after. The target was 40% fewer
+tokens and 30% fewer calls. The calls target is missed with Haiku.
+
+## 2026-12-29: D174 The box around an engine
+
+The person's agent program runs in Bubblewrap with an empty home, no capabilities, no further user
+namespaces and no network except a gate to its vendor's hosts. Its own settings folder must stay
+writable, because the program renews its sign-in there; every other entry of it is hidden. Zoro never
+reads the sign-in file. If the program shows, or asks for, any tool that is not Zoro's, it is stopped.
+A model that saw Zoro's dotted names asked for them without the prefix and was stopped for it; names are
+now told in the form that the program can call.
+
+## 2026-12-29: D173 The subscription a person already has
+
+Zoro can drive Claude Code: the unmodified program, installed and signed in by the person. It thinks;
+Zoro supplies every tool, asks, records and undoes. It is never used as a plain model behind Zoro's own
+loop. Zoro starts the vendor's sign-in in a terminal and reads nothing of it. Scheduled tasks and helpers
+refuse an engine, in plain words. Terms, dates and what is still open: docs/ENGINES.md.
+
 ## 2026-12-29: D172 What the last check before alpha.2 found
 
 Each point has a test that failed first.

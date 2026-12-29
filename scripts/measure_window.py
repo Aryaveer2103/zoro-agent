@@ -48,6 +48,20 @@ def memory_mb() -> float:
     return total / 1024
 
 
+def memory_parts() -> dict[str, float]:
+    """The same memory by program: the largest first."""
+    parts: dict[str, float] = {}
+    for pid in family():
+        try:
+            name = Path(f"/proc/{pid}/comm").read_text().strip()
+            text = Path(f"/proc/{pid}/smaps_rollup").read_text()
+        except OSError:
+            continue
+        used = sum(int(line.split()[1]) for line in text.splitlines() if line.startswith("Pss:"))
+        parts[name] = parts.get(name, 0) + used / 1024
+    return {k: round(v) for k, v in sorted(parts.items(), key=lambda i: -i[1])}
+
+
 def processor_s() -> float:
     ticks = 0
     for pid in family():
@@ -77,6 +91,7 @@ def inside(seconds: float) -> None:
         time.sleep(seconds)
         report["cpu_percent"] = round((processor_s() - before) / seconds * 100, 2)
         report["memory_mb"] = round(memory_mb())
+        report["parts_mb"] = memory_parts()
         print("REPORT " + json.dumps(report), flush=True)
         import webview
 
@@ -119,7 +134,7 @@ def main() -> None:
                 raise SystemExit(done.stderr[-2000:])
             rows.append(json.loads(line[0][7:]))
             print(rows[-1])
-    for key in rows[0]:
+    for key in (k for k in rows[0] if k != "parts_mb"):
         print(f"median {key}: {statistics.median(row[key] for row in rows)}")
 
 

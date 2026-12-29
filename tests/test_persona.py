@@ -291,8 +291,9 @@ def test_runtime_appends_persona_after_the_unchanged_base_text():
     from zoro.agent import runtime
 
     source = inspect.getsource(runtime.AgentRuntime._loop)
-    assert '"do not repeat a failed action unchanged."\n                    )\n' in source
-    assert "+ self.config.persona" in source
+    assert "instructions=BASE_INSTRUCTION + self.config.persona" in source
+    assert runtime.BASE_INSTRUCTION.startswith("You control Zoro. Use tools to gather evidence;")
+    assert runtime.BASE_INSTRUCTION.endswith("do not repeat a failed action unchanged.")
 
 
 # Settings.

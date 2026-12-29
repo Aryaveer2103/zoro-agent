@@ -16,6 +16,7 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+from zoro.engines.base import engine_of
 from zoro.knights.approvals import ApprovalBroker, KnightTicket
 from zoro.knights.coordinator import Coordinator, Plan, PlanRefused, parse_plan
 from zoro.knights.leases import LeaseManager
@@ -119,6 +120,11 @@ class KnightsPanel:
         if identity is None:
             raise MemoryRefused(MODEL_REQUIRED)
         provider, model = identity
+        if engine_of(provider) is not None:
+            raise MemoryRefused(
+                "Helpers do not work with a subscription program. Choose ChatGPT, an API key or a "
+                "model on this computer first"
+            )
         if params.browser:
             check = self.browser_check
             problem = await check(host.session) if check is not None else None

@@ -16,7 +16,7 @@ class ProviderSpec:
     id: str
     kind: Literal["compatible", "native"]
     base_url: str
-    auth_kind: Literal["none", "api_key", "oauth"]
+    auth_kind: Literal["none", "api_key", "oauth", "engine"]
     model_list_source: Literal["static", "/models endpoint"]
     models: tuple[str, ...] = ()
 
@@ -52,6 +52,9 @@ PROVIDERS = (
     ProviderSpec("lmstudio", "compatible", "http://localhost:1234/v1", "none", "/models endpoint"),
     # D146: "Continue with ChatGPT". Last, so that the URL alone still means an OpenAI key.
     ProviderSpec("chatgpt", "native", "https://api.openai.com/v1", "oauth", "/models endpoint"),
+    # D173: the person's own agent program, a whole assistant and never a plain model. No address
+    # and no key: it signs in by itself.
+    ProviderSpec("claude-code", "native", "", "engine", "static"),
 )
 BY_ID = {p.id: p for p in PROVIDERS}
 MAX_MODELS = 128
@@ -96,19 +99,25 @@ class ModelChoice:
     provider: ProviderSpec
     model: str
     base_url: str
-    adapter: Literal["compatible", "anthropic", "responses", "chatgpt"] = "compatible"
+    adapter: Literal["compatible", "anthropic", "responses", "chatgpt", "engine"] = "compatible"
 
     @classmethod
     def parse(cls, value: str, *, base_url: str | None = None) -> "ModelChoice":
         prefix, sep, model = value.partition(":")
-        adapter: Literal["compatible", "anthropic", "responses", "chatgpt"]
+        adapter: Literal["compatible", "anthropic", "responses", "chatgpt", "engine"]
         if prefix == "anthropic-messages":
             provider, adapter = BY_ID["anthropic"], "anthropic"
         elif prefix == "openai-responses":
             provider, adapter = BY_ID["openai"], "responses"
         elif prefix in BY_ID and sep:
             provider = BY_ID[prefix]
-            adapter = "chatgpt" if prefix == "chatgpt" else "compatible"
+            adapter = (
+                "chatgpt"
+                if prefix == "chatgpt"
+                else "engine"
+                if provider.auth_kind == "engine"
+                else "compatible"
+            )
         elif base_url is not None:
             # D48: a legacy bare model string with a registered provider's URL uses its key.
             provider, adapter, model = _by_base_url(base_url), "compatible", value
@@ -142,7 +151,7 @@ class ModelChoice:
 
     @property
     def needs_key(self) -> bool:
-        if self.provider.auth_kind == "none" or self.provider.id == "compatible":
+        if self.provider.auth_kind in ("none", "engine") or self.provider.id == "compatible":
             return False
         url = urlsplit(self.base_url)
         if url.hostname == "localhost":

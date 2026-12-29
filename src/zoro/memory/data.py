@@ -11,7 +11,7 @@ import sqlite3
 from collections.abc import Iterator
 from typing import Any
 
-from zoro.memory import metrics, profile, projects, runs, schema, skills
+from zoro.memory import metrics, profile, projects, runs, schema, shortcuts, skills
 from zoro.memory.search import compact_index
 
 EXPORT_FORMAT = "zoro-memory-export"
@@ -36,6 +36,8 @@ def counts(conn: sqlite3.Connection) -> dict[str, int]:
         "run_metrics": count("run_metrics"),
         "projects": count("projects"),
         "project_folders": count("project_folders"),
+        "habits": count("habits"),
+        "app_notes": count("app_notes"),
     }
 
 
@@ -94,6 +96,7 @@ def iter_export(conn: sqlite3.Connection) -> Iterator[str]:
     yield ', "skills": ' + json.dumps(
         skills.export_skills(conn), ensure_ascii=False, sort_keys=True
     )
+    yield ', "shortcuts": ' + json.dumps(shortcuts.export(conn), ensure_ascii=False, sort_keys=True)
     yield ', "metrics": ' + json.dumps(metrics.rows(conn), ensure_ascii=False, sort_keys=True)
     yield ', "runs": ['
     first, after = True, 0
@@ -119,6 +122,9 @@ def wipe(conn: sqlite3.Connection) -> dict[str, int]:
     conn.execute("DELETE FROM memories")  # So do revisions and their search rows.
     conn.execute("DELETE FROM skills")  # So do versions and their search rows.
     conn.execute("DELETE FROM projects")  # So do folder notes.
+    conn.execute("DELETE FROM habits")
+    conn.execute("DELETE FROM app_notes")
+    conn.execute("DELETE FROM unlearned")
     conn.execute("DELETE FROM meta WHERE key = ?", (projects.ACTIVE_KEY,))
     for index in ("runs_fts", "memories_fts", "skills_fts"):
         compact_index(conn, index)

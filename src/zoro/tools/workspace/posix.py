@@ -40,6 +40,9 @@ from zoro.tools.workspace.contracts import (
     MAX_SCANNED_ENTRIES,
     ErrorCode,
     WorkspaceEntry,
+    WorkspaceFindArgs,
+    WorkspaceFindResult,
+    WorkspaceFound,
     WorkspaceListArgs,
     WorkspaceListResult,
     WorkspaceReadArgs,
@@ -61,6 +64,9 @@ else:  # Never selected on Windows (backend.py); kept importable for the Windows
     _PATH = _DIRECTORY = _CLOEXEC = _DIRECTORY_READ = 0
 
 
+_LINK = "Symbolic links are refused"
+
+
 def os_error(exc: OSError) -> ToolError:
     code = exc.errno
     if code in (errno.ENOENT, errno.ENOTDIR):
@@ -68,7 +74,7 @@ def os_error(exc: OSError) -> ToolError:
     if code in (errno.EACCES, errno.EPERM, errno.EROFS):
         return ToolError("workspace_access_denied", "Workspace access was denied")
     if code == errno.ELOOP:
-        return ToolError("workspace_path_blocked", "Symbolic links are refused")
+        return ToolError("workspace_path_blocked", _LINK)
     if code == errno.EXDEV:
         return ToolError(
             "workspace_path_blocked",
@@ -256,7 +262,7 @@ def check_cancel(cancel: threading.Event) -> None:
 
 def _check_component(root: Root, fd: int, info: os.stat_result) -> None:
     if stat.S_ISLNK(info.st_mode):
-        raise ToolError("workspace_path_blocked", "Symbolic links are refused")
+        raise ToolError("workspace_path_blocked", _LINK)
     if info.st_dev != root.identity[0] or mount_id(fd) != root.identity[2]:
         raise ToolError(
             "workspace_path_blocked",
@@ -535,7 +541,7 @@ def list_directory(
                 except OSError as exc:
                     raise os_error(exc) from None
                 if stat.S_ISLNK(mode):
-                    raise ToolError("workspace_path_blocked", "Symbolic links are refused")
+                    raise ToolError("workspace_path_blocked", _LINK)
                 directory = stat.S_ISDIR(mode)
                 child, path, child_info = _open(root, path, directory, cancel, metadata_only=True)
                 try:
@@ -579,6 +585,91 @@ def list_directory(
         return result
     finally:
         handle.close()
+
+
+FIND_FILES = 2_000
+FIND_BYTES = 32 * MAX_FILE_BYTES
+FIND_RESULTS = 20
+
+
+FIND_START = 400
+
+
+def _starts(head: bytes) -> str | None:
+    """The beginning of a text file, so that a short note need not be read in a second call."""
+    try:
+        text = codecs.getincrementaldecoder("utf-8")("strict").decode(head)
+    except UnicodeDecodeError:
+        return None
+    return None if "\x00" in text or not text.strip() else text
+
+
+def find(root: Root, args: WorkspaceFindArgs, cancel: threading.Event) -> WorkspaceFindResult:
+    """Files whose name or text has the words. Every object is opened by the same checks as `read`
+    and `list`; what they refuse is skipped, and `complete` is then false. Hidden folders
+    and links are never searched and do not count as skipped."""
+    wanted = args.words.casefold()
+    names: list[WorkspaceFound] = []
+    texts: list[WorkspaceFound] = []
+    folders, files, budget, complete = ["."], 0, FIND_BYTES, True
+    while folders:
+        folder = folders.pop(0)
+        try:
+            handle, _, _ = _open(root, folder, True, cancel)
+        except ToolError:
+            complete = False
+            continue
+        try:
+            entries, more = _names(handle, cancel)
+        finally:
+            handle.close()
+        complete = complete and not more
+        for name in entries:
+            check_cancel(cancel)
+            if name.startswith("."):
+                continue
+            if "\\" in name:
+                complete = False
+                continue
+            path = name if folder == "." else f"{folder}/{name}"
+            files += 1
+            if files > FIND_FILES or len(names) + len(texts) >= FIND_RESULTS:
+                return WorkspaceFindResult(words=args.words, found=names + texts, complete=False)
+            try:
+                item, path, info = _open(root, path, False, cancel)
+            except ToolError as exc:
+                if exc.code == "workspace_wrong_type":
+                    folders.append(path)
+                    if wanted in name.casefold():
+                        names.append(WorkspaceFound(path=path + "/"))
+                elif str(exc) != _LINK:  # Links are never followed; the rest was not looked at.
+                    complete = False
+                continue
+            try:
+                if wanted in name.casefold():
+                    head = read_chunk(item, FIND_START)
+                    starts = _starts(head)
+                    whole = starts is not None and info.st_size == len(head)
+                    names.append(WorkspaceFound(path=path, starts=starts, whole=whole))
+                    continue
+                if info.st_size > MAX_FILE_BYTES or info.st_size > budget:
+                    complete = False
+                    continue
+                budget -= info.st_size
+                content = bytearray()
+                while len(content) <= MAX_FILE_BYTES and (chunk := read_chunk(item)):
+                    content.extend(chunk)
+            finally:
+                item.close()
+            try:
+                text = content.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if "\x00" not in text and wanted in text.casefold():
+                hit = next((x for x in text.splitlines() if wanted in x.casefold()), "")
+                texts.append(WorkspaceFound(path=path, line=hit.strip()[:200]))
+    _root_live(root)
+    return WorkspaceFindResult(words=args.words, found=names + texts, complete=complete)
 
 
 @lru_cache(maxsize=1)

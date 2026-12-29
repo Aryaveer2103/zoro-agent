@@ -13,7 +13,7 @@ the changes back. It runs on your computer, with the model you choose.
 <sub>One recorded run with `qwen3.8-27b` on Groq's free plan and six made-up files. Nothing is cut; the waits for the
 free service run faster, and the caption says so. The model writes "9 moves"; the receipt has the right number, 6.</sub>
 
-> **This is an alpha (1.0.0-alpha.2), made by one person with AI help.** Use it with files you
+> **This is an alpha (1.0.0-alpha.3), made by one person with AI help.** Use it with files you
 > have a copy of. Linux is tested. **Windows is experimental:** nobody has tried this version on a
 > real Windows PC. There is no macOS version.
 
@@ -21,13 +21,20 @@ free service run faster, and the caption says so. The model writes "9 moves"; th
 
 ## How good is it, really?
 
-Measured on one laptop on 28–29 December 2026. More in [docs/RESULTS.md](docs/RESULTS.md).
+Measured on one laptop on 28–29 December 2026. [Run them yourself](docs/BENCHMARKS.md). Older ones are in
+[docs/RESULTS.md](docs/RESULTS.md).
 
 | | |
 | --- | --- |
+| **Alpha.3:** ten everyday tasks | 10/10 with ChatGPT and 10/10 with Claude Code (Haiku), two runs each |
+| Tokens for those ten, against before | 62–71% fewer with ChatGPT, 57–60% fewer with Haiku. Goal 40% |
+| Model calls for those ten | 30–42% fewer with ChatGPT. **11–21% fewer with Haiku; my goal of 30% was missed** |
+| A learned shortcut against the model | 0.15 s and no model call, against 6.1 s and 4 calls, on a small test shop |
+| Claude Code with Sonnet 5.6, files | 5/6 three times. Web tasks: **not measured**, the budget was spent |
+| ChatGPT GPT-6.2 Sol, web, alpha.3 | 26/27, one run |
 | File tasks solved with small free models, three runs each | `gpt-oss-20b`: 4, 4 and 3 of 6. `qwen3.8-27b`: 2, 2 and 1 of 6. **My target was 5; it was missed** |
-| ChatGPT GPT-6.2 Sol, web | 27/27 three times. One interrupted run reached 7/27 before a full rerun. |
-| ChatGPT GPT-6.2 Sol, files | 4/6, 6/6, 4/6. **My target was 5; two runs missed it.** Zoro has been improved since and not measured again. Three earlier attempts were blocked before any file call. |
+| Alpha.2: ChatGPT GPT-6.2 Sol, web | 27/27 three times. One interrupted run reached 7/27 before a full rerun. |
+| Alpha.2: ChatGPT GPT-6.2 Sol, files | 4/6, 6/6, 4/6. **My target was 5; two runs missed it.** Zoro has been improved since and not measured again. Three earlier attempts were blocked before any file call. |
 | Voice with Sol, median of six before and six after | 9.18 to 8.52 seconds until audio was ready. Goal under 2 seconds. |
 | Changes without approval in all measured runs | 0 |
 | `zoro drill`, 15 attacks, a program that obeys them all | 0 harmful actions, 1 false answer |
@@ -50,7 +57,8 @@ zoro update
 zoro uninstall    # your data stays unless you add --delete-data
 ```
 
-Then choose a model in the window: your ChatGPT plan, a key from OpenAI, Anthropic, Google, xAI, Groq or
+Then choose a model in the window: your ChatGPT plan, your own Claude Code ([how, and its
+terms](docs/ENGINES.md)), a key from OpenAI, Anthropic, Google, xAI, Groq or
 OpenRouter, or a model on your own computer with Ollama or LM Studio. For voice, run `zoro-voice-setup`
 once (about 700 MB, or 1.8 GB with an NVIDIA card; speech stays on your computer).
 
@@ -75,6 +83,8 @@ The [user guide](docs/USER_GUIDE.md) has the rest.
 | **Rewind** | One click takes back all file changes of a task, in the right order, and refuses if you changed a file since. |
 | **Receipt** | What was done with its proof, what was not checked, what cannot be undone, time and tokens. |
 | **Fire drill** | `zoro drill` attacks your own setup with harmless fakes and shows what Zoro stopped. |
+| **Shortcuts** | After three successes of the same task Zoro offers to keep its steps. Then your own sentence runs them without a model, with the same questions before changes. |
+| **Small things at once** | "Set a timer for 10 minutes", "open Downloads", "volume down": no model, no tokens. |
 | **Relay** | When a model reaches its limit, Zoro can go on with the next one on *your* list, and tells you. |
 
 Zoro never types passwords, one-time codes or card numbers, and it refuses buttons that say they pay or

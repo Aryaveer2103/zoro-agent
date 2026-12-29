@@ -525,6 +525,15 @@
         block.appendChild(textOf(result.text, h("p", { class: "empty" })));
       }
     }
+    if (result.unchecked && last && !running) {
+      block.appendChild(h("button", {
+        class: "link-button",
+        id: "check-it",
+        type: "button",
+        text: "Check it",
+        on: { click: function () { submitText("Check this with tools and cite what you find: " + turn.goal); } },
+      }));
+    }
     var allBack = result.rewound && !result.rewound.left.length;
     (allBack ? [] : result.files || []).forEach(function (file) {
       var card = h("div", { class: "file-card" }, [h("p", { text: file.line })]);
@@ -533,7 +542,8 @@
       }
       block.appendChild(card);
     });
-    if (offered && last && result.status === "completed") {
+    var offer = view.memory && view.memory.offer;
+    if (offered && last && result.status === "completed" && (offer.times === undefined || offer.times >= 3)) {
       block.appendChild(offerCard(view.memory.offer));
     }
     if (canCorrect && !running && last && result.status !== "cancelled") {
@@ -634,7 +644,10 @@
       h("p", {
         text: hinglish()
           ? "Main ise skill ke roop mein yaad rakh sakta hoon. Yeh sirf ek plan hai, permission nahi."
-          : "I can remember how I did this, as a skill you can run again. It's a plan, not a permission: I'll ask before every write.",
+          : (offer.times >= 3 ? "I have done this " + offer.times + " times. " : "") +
+            "I can remember how I did this, as a skill you can run again" +
+            (offer.phrases && offer.phrases.length ? " by saying the same sentence, without a model" : "") +
+            ". It's a plan, not a permission: I'll ask before every write.",
       }),
       h("button", {
         class: "link-button",
@@ -846,7 +859,7 @@
         effort.appendChild(h("option", { value: level, text: level }));
       });
       effort.value = view.models.effort || "Balanced";
-      menu.appendChild(h("label", { text: "ChatGPT effort ", for: "model-effort" }));
+      menu.appendChild(h("label", { text: "Thinking effort ", for: "model-effort" }));
       menu.appendChild(effort);
     }
     menu.appendChild(list);
@@ -856,7 +869,12 @@
       var shown = modelChoices.filter(function (c) {
         return fuzzy(query, c.label);
       });
+      var group = "";
       shown.slice(0, 80).forEach(function (choice, index) {
+        if (choice.group && choice.group !== group) {
+          group = choice.group;
+          list.appendChild(h("p", { class: "menu-group", text: group }));
+        }
         var label = h("span", { class: "label", text: choice.label });
         if (choice.id === "chatgpt:gpt-6.2-sol") {
           label.appendChild(h("small", { class: "model-pilot", text: "Recommended · 12/12 in Zoro’s pilot" }));
@@ -1718,6 +1736,9 @@
     var rows = h("div");
     var keys = view.keys || {};
     rows.appendChild(chatgptRow(!!keys.chatgpt));
+    ((view.models && view.models.engines) || []).forEach(function (engine) {
+      rows.appendChild(engineRow(engine));
+    });
     var locals = localModels();
     rows.appendChild(h("div", { class: "keyrow" }, [
       h("span", { class: "name" }, ["On this computer", h("small", { text: "Free and private. Needs Ollama or LM Studio" })]),
@@ -1741,6 +1762,39 @@
       rows.appendChild(row);
     });
     return rows;
+  }
+
+  // The person's own agent program (D173). Zoro only starts the vendor's sign-in; it sees nothing.
+  function engineRow(engine) {
+    var ready = engine.installed && engine.signed_in && !engine.next;
+    var note = ready
+      ? "Version " + (engine.version || "unknown") + ". Uses your own plan; Zoro asks before changes as always"
+      : engine.next;
+    var row = h("div", { class: "keyrow", "data-engine": engine.id }, [
+      h("span", { class: "name" }, [engine.name, h("small", { text: note })]),
+      h("span", {
+        class: ready ? "state-ok" : "help",
+        text: ready ? "Ready" : (engine.left || []).length ? "Off" : engine.installed ? "Not signed in" : "Not ready",
+      }),
+    ]);
+    if ((engine.left || []).length) {
+      row.appendChild(h("button", {
+        class: "icon-button",
+        type: "button",
+        text: "I know it, turn on",
+        on: { click: function () { call("engine_allow", engine.id); } },
+      }));
+      return row;
+    }
+    if (engine.installed && !engine.signed_in) {
+      row.appendChild(h("button", {
+        class: "icon-button",
+        type: "button",
+        text: "Sign in",
+        on: { click: function () { call("engine_sign_in", engine.id); } },
+      }));
+    }
+    return row;
   }
 
   function keyEntry(provider, row) {
@@ -1772,7 +1826,7 @@
   }
 
   function renderSettings() {
-    var signature = JSON.stringify([companion, view.keys, view.restart_needed, view.hotkey_check, view.hotkeys, modelChoices.length, view.signing_in, running, view.models && view.models.selected, view.voice && view.voice.available, view.voice && view.voice.muted, view.voice && view.voice.wake, view.powers]);
+    var signature = JSON.stringify([companion, view.keys, view.restart_needed, view.hotkey_check, view.hotkeys, modelChoices.length, view.models && view.models.engines, view.signing_in, running, view.models && view.models.selected, view.voice && view.voice.available, view.voice && view.voice.muted, view.voice && view.voice.wake, view.powers]);
     if (signature === settingsSignature || settingsSignature === "editing") {
       return;
     }

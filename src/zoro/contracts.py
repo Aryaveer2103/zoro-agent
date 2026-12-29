@@ -38,6 +38,8 @@ class Usage(Model):
     model: str | None = None
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
+    # The part of input_tokens that the service had kept from before; None when it does not say.
+    cached_input_tokens: int | None = Field(default=None, ge=0)
     cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     latency_ms: float = Field(default=0, ge=0)
     model_calls: int = Field(default=1, ge=0)

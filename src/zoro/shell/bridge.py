@@ -62,6 +62,8 @@ class Commands(Protocol):
     def talk(self) -> None: ...
     def layout(self, small: bool) -> None: ...
     def chatgpt(self, sign_in: bool) -> None: ...
+    def engine_sign_in(self, name: str) -> None: ...
+    def engine_allow(self, name: str) -> None: ...
     def power(self, name: str, on: bool) -> None: ...
     def open_link(self, url: str) -> None: ...
     def save_apps(self, text: str) -> None: ...
@@ -116,6 +118,16 @@ def make_bridge(
         if len(args) != 1 or args[0] not in ("quick", "full"):
             return reject("layout: quick or full expected")
         return call(core.layout, args[0] == "quick")
+
+    def engine_sign_in(*args: Any) -> bool:
+        if len(args) != 1 or not isinstance(args[0], str) or len(args[0]) > 40:
+            return reject("engine_sign_in: one program expected")
+        return call(core.engine_sign_in, args[0])
+
+    def engine_allow(*args: Any) -> bool:
+        if len(args) != 1 or not isinstance(args[0], str):
+            return reject("engine_allow: one program expected")
+        return call(core.engine_allow, args[0])
 
     def chatgpt(*args: Any) -> bool:
         if len(args) != 1 or args[0] not in ("sign in", "sign out", "usage"):
@@ -311,5 +323,5 @@ def make_bridge(
     functions += (take_over, resume, hide, quit, mute, quiet, wake_word, select_model)
     functions += (settings, store_key, remove_key, check_hotkey, pick_folder, open_link)
     functions += (save_apps, memory, memory_decide, autonomy, knights, rewind, ask_again)
-    functions += (talk, layout, chatgpt, power)
+    functions += (talk, layout, chatgpt, engine_sign_in, engine_allow, power)
     return {function.__name__: function for function in functions}

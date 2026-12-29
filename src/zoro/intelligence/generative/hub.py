@@ -21,6 +21,7 @@ from zoro.intelligence.generative.verified import verified_path as default_verif
 from zoro.platform import PlatformUnavailable
 
 if TYPE_CHECKING:
+    from zoro.engines.base import Engine, EngineStatus
     from zoro.intelligence.generative.chatgpt import ChatGPT
 
 MAX_CHOICES = 256
@@ -30,7 +31,11 @@ KEYS_CLOSED = (
 )
 
 
-EFFORT = {"Fast": "low", "Balanced": "medium", "Deep": "high"}
+EFFORT: dict[str, Literal["low", "medium", "high"]] = {
+    "Fast": "low",
+    "Balanced": "medium",
+    "Deep": "high",
+}
 
 
 class ModelHub:
@@ -56,6 +61,7 @@ class ModelHub:
         self._active: GenerativeModelProvider | None = None
         self._active_key: str | None = None
         self._verified: VerifiedModels | None = None
+        self._engine_status: dict[str, EngineStatus] = {}
 
     async def initialize(self, choice: ModelChoice | None) -> None:
         """None (U.2, D78): the shell's first start before the person chose a model."""
@@ -118,11 +124,13 @@ class ModelHub:
         seeds = [
             ModelChoice.parse(f"{s.id}:placeholder")
             for s in PROVIDERS
-            if s.id != "compatible" and (s.auth_kind == "none" or s.id in self._keys)
+            if s.id != "compatible"
+            and s.auth_kind != "engine"
+            and (s.auth_kind == "none" or s.id in self._keys)
         ]
         if self._selected is not None and self._selected.provider.id == "compatible":
             seeds.append(self._selected)
-        await asyncio.gather(*(one(c) for c in seeds))
+        await asyncio.gather(self.engine_status(), *(one(c) for c in seeds))
         self._clear_missing_selection()
         chosen = self._selected
         if chosen is not None and self._effort is None and self._supports_effort(chosen):
@@ -134,7 +142,33 @@ class ModelHub:
         self._active, self._selected, self._active_key = provider, choice, key
 
     def _supports_effort(self, choice: ModelChoice) -> bool:
+        if choice.adapter == "engine":
+            return not choice.model.startswith("claude-haiku")
         return choice.adapter == "chatgpt" and choice.model in self.chatgpt.effort_models
+
+    @cached_property
+    def engines(self) -> "dict[str, Engine]":
+        """The person's own agent programs that Zoro may offer (docs/ENGINES.md)."""
+        from zoro.engines.claude_code import ClaudeCode
+
+        found: list[Engine] = [ClaudeCode()]
+        return {engine.id: engine for engine in found}
+
+    async def engine_status(self) -> "dict[str, EngineStatus]":
+        """Asks each program, and lists the models of those that are ready."""
+        told = {}
+        for name, engine in self.engines.items():
+            told[name] = status = await engine.status()
+            if status.ready:
+                for model in engine.models:
+                    choice = ModelChoice.parse(f"{name}:{model}")
+                    self._choices[choice.id] = choice
+        self._engine_status = told
+        return told
+
+    @property
+    def active(self) -> GenerativeModelProvider | None:
+        return self._active
 
     async def _build(
         self, choice_id: str, *, effort: str | None = None
@@ -145,7 +179,7 @@ class ModelHub:
         if effort is not None and (effort not in EFFORT or not self._supports_effort(choice)):
             raise ValueError("Choose an available effort")
         key = self._keys.get(choice.credential_id)
-        if choice.provider.auth_kind != "none":
+        if choice.provider.auth_kind not in ("none", "engine"):
             try:
                 key = await self.store.get(choice.credential_id)
             except (CredentialError, PlatformUnavailable):
@@ -157,7 +191,12 @@ class ModelHub:
             elif choice.needs_key:
                 raise ValueError("No key stored; use zoro-models add for this provider")
         provider: GenerativeModelProvider
-        if choice.adapter == "chatgpt":
+        if choice.adapter == "engine":
+            from zoro.engines.base import EngineModel
+
+            deep = EFFORT[effort or "Balanced"] if self._supports_effort(choice) else None
+            provider = EngineModel(self.engines[choice.provider.id], choice.model, deep)
+        elif choice.adapter == "chatgpt":
             from zoro.intelligence.generative.chatgpt import ChatGPTProvider
 
             level = EFFORT[effort or "Balanced"] if self._supports_effort(choice) else None
@@ -327,12 +366,35 @@ class ModelHub:
                 {
                     "id": self.scrub(c.id),
                     "label": self.scrub(c.id),
+                    "group": _group(c),
                     **({"efforts": list(EFFORT)} if self._supports_effort(c) else {}),
                     "status": self._verified.label(c.record_id) if self._verified else "untested",
                 }
-                for c in self._choices.values()
+                for c in sorted(self._choices.values(), key=lambda c: _GROUPS.index(_group(c)))
+            ],
+            "engines": [
+                {
+                    "id": name,
+                    "name": self.engines[name].name,
+                    "installed": told.installed,
+                    "signed_in": told.signed_in,
+                    "version": told.version,
+                    "next": told.next,
+                    "left": list(told.left),
+                }
+                for name, told in self._engine_status.items()
             ],
         }
+
+
+_GROUPS = ("Your subscriptions", "API keys", "On this computer")
+
+
+def _group(choice: ModelChoice) -> str:
+    """Whose allowance a choice uses: what matters most to the person who pays for it."""
+    if choice.adapter in ("engine", "chatgpt"):
+        return _GROUPS[0]
+    return _GROUPS[2] if choice.provider.id in ("ollama", "lmstudio") else _GROUPS[1]
 
 
 class _Routed:
@@ -349,6 +411,10 @@ class _Routed:
 
     def __repr__(self) -> str:
         return f"_Routed({self._hub.scrub(self._choice.id)!r})"
+
+    @property
+    def active(self) -> GenerativeModelProvider:
+        return self._provider
 
     @property
     def bounds_output(self) -> bool:

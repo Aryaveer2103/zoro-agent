@@ -13,6 +13,9 @@ TOOLS_INSTRUCTIONS = (
     "several fields of one form), send them together: several calls at once, or one plan call. "
     "They run in order and stop at the first surprise. "
     "Never combine finish or fail with other calls. "
+    "When a file change ends the task, give the final answer in its done argument, always, "
+    "worded as already done. "
+    "Never call again for something that a result already shows: finish. "
     "Call finish to end with the answer and its evidence call IDs. "
     "Call fail to end when the goal cannot be completed."
 )
@@ -119,7 +122,10 @@ async def test_tools_wire_contract_and_action_mapping(name, arguments, expected)
             {"role": "system", "content": request.instructions + TOOLS_INSTRUCTIONS},
             {
                 "role": "user",
-                "content": json.dumps({k: v for k, v in request.context.items() if k != "tools"}),
+                "content": json.dumps(
+                    {k: v for k, v in request.context.items() if k != "tools"},
+                    separators=(",", ":"),
+                ),
             },
         ]
         functions = [t["function"] for t in payload["tools"]]

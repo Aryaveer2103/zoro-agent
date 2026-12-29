@@ -13,6 +13,7 @@ import unicodedata
 from collections.abc import Coroutine, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from time import monotonic
 from types import TracebackType
 from typing import Any, Literal, Self
 from uuid import uuid4
@@ -65,6 +66,7 @@ _PAGE_RESET_S = 2.0
 _SCROLL = Path(__file__).with_name("scroll.js").read_text(encoding="utf-8")
 _SCROLL_SETTLE_S = 0.25  # Lets a page that loads more on scroll start doing so.
 _MAX_TABS = 8
+_KEPT_S = 20.0  # A page changes by itself too, so a kept reading is not kept long.
 _MAX_DOWNLOAD_BYTES = 200_000_000
 _MIN_FREE_BYTES = 1_000_000_000  # A download never fills the disk.
 _DOWNLOAD_START_S = 15.0
@@ -143,6 +145,7 @@ class PlaywrightBackend:
         self._expecting_download = False
         self._notice: str | None = None
         self._snapshot = first_snapshot
+        self._kept_text: tuple[tuple[int, str, int], float, str] | None = None
         self._popup_tasks: set[asyncio.Task[None]] = set()
         self._allow_new_page = False
         self.person_used = False  # Set for good once the person takes over (Session.private_pages).
@@ -402,8 +405,17 @@ class PlaywrightBackend:
             ) from exc
 
     async def extract_text(self) -> str:
+        """The last reading is kept a moment: reading on or searching it costs nothing more."""
+        page = self._current_page()
+        key = (id(page), page.url, self._snapshot)
+        if self._kept_text is not None and self._kept_text[0] == key:
+            _, until, text = self._kept_text
+            if monotonic() < until:
+                return text
         with self._reading():
-            return await visible_text(self._current_page(), MAX_PAGE_TEXT_CHARS)
+            text = await visible_text(page, MAX_PAGE_TEXT_CHARS)
+        self._kept_text = (key, monotonic() + _KEPT_S, text)
+        return text
 
     async def get_page_state(self) -> PageView:
         page = self._current_page()

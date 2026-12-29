@@ -5,6 +5,8 @@
 
     python scripts/live_suite.py NAME --model MODEL --chatgpt --jobs 1 --ledger FILE --token-cap N
 
+    python scripts/live_suite.py NAME --model claude-code:claude-sonnet-5-6 --engine --jobs 2 \\
+        --ledger FILE --token-cap N
 Use one shared ledger for every signed-in run. The route reports usage after the response and
 does not accept an output limit. Leave enough room for the last response. An interruption stops
 new calls until the missing usage has been accounted for.
@@ -46,6 +48,7 @@ def main() -> None:
     parser.add_argument("--model", required=True)
     parser.add_argument("--base-url")
     parser.add_argument("--chatgpt", action="store_true")
+    parser.add_argument("--engine", action="store_true", help="your own agent program (D173)")
     parser.add_argument("--token-cap", type=int)
     parser.add_argument("--ledger", type=Path)
     parser.add_argument("--unmetered", action="store_true")
@@ -60,12 +63,14 @@ def main() -> None:
     parser.add_argument("--reasoning-effort")
     parser.add_argument("--root", type=Path, default=Path("artifacts/live"))
     args = parser.parse_args()
-    if args.chatgpt:
+    if args.engine and args.chatgpt:
+        parser.error("Choose --engine or --chatgpt")
+    if args.engine or args.chatgpt:
         if args.base_url or args.unmetered or args.cap_usd is not None or args.reasoning_effort:
-            parser.error("ChatGPT uses only Zoro's stored sign-in and token meter")
+            parser.error("A subscription uses only its own sign-in and the token meter")
         if not args.token_cap or not 0 < args.token_cap <= 2_500_000 or not args.ledger:
-            parser.error("--chatgpt requires --token-cap (1 to 2500000) and --ledger")
-        if args.jobs != 1:
+            parser.error("A subscription requires --token-cap (1 to 2500000) and --ledger")
+        if args.chatgpt and args.jobs != 1:
             parser.error("Use --jobs 1 for one ChatGPT session")
     elif args.token_cap is not None or args.ledger or not args.base_url:
         parser.error("Choose --base-url or a metered --chatgpt session")
@@ -73,7 +78,7 @@ def main() -> None:
         parser.error("Choose exactly one of --unmetered and --cap-usd")
     browser = [t.id for t in select_tasks("dev", tasks=TASKS_V2) if t.script is not None]
     suites = {"browser": browser, "workspace": [t.id for t in V2_TASKS]}
-    out = args.root / args.name
+    out = (args.root / args.name).resolve()
     out.mkdir(parents=True)
     plans = [
         (kind, repeat, group)
@@ -88,9 +93,9 @@ def main() -> None:
         folder = out / f"{kind}-r{repeat}-{index}"
         command = [sys.executable, "-m", "zoro.evals.profile", "--model", args.model]
         command += ["--output", str(folder)]
-        if args.chatgpt:
+        if args.chatgpt or args.engine:
             command += [
-                "--chatgpt",
+                "--chatgpt" if args.chatgpt else "--engine",
                 "--token-cap",
                 str(args.token_cap),
                 "--ledger",
@@ -99,7 +104,7 @@ def main() -> None:
         else:
             command += ["--base-url", args.base_url]
         command += ["--timeout", str(args.timeout), "--min-call-interval", str(args.interval)]
-        if not args.chatgpt:
+        if not args.chatgpt and not args.engine:
             command += (
                 ["--unmetered"]
                 if args.unmetered

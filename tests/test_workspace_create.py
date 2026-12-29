@@ -7,6 +7,7 @@ import importlib
 import json
 import os
 import subprocess
+import sys
 import threading
 
 import pytest
@@ -234,7 +235,8 @@ def test_create_read_grant_only():
 
     registry = ToolRegistry()
     register_workspace_tools(registry, MemoryReadGrant())
-    assert {s.name for s in registry.specs()} == {"workspace.read", "workspace.list"}
+    found = {"workspace.find"} if sys.platform == "linux" else set()
+    assert {s.name for s in registry.specs()} == {"workspace.read", "workspace.list"} | found
     with pytest.raises(ToolError, match="Unknown tool"):
         registry.prepare(call())
 
@@ -317,7 +319,8 @@ async def test_create_policy_and_admission():
         s.model_dump(mode="json", include={"name", "description", "arguments", "risk"})
         for s in registry.specs()
     ]
-    assert len(catalog) == 14 and len(json.dumps(catalog).encode()) < 5800
+    assert len(catalog) == (15 if sys.platform == "linux" else 14)
+    assert len(json.dumps(catalog).encode()) < 5800
     assert ADMISSION_MARGIN_BYTES == 4410
     for name in ("workspace.create", "browser.screenshot"):
         spec = next(s for s in registry.specs() if s.name == name)
@@ -662,7 +665,7 @@ async def test_create_cli_grant_composition(tmp_path, monkeypatch, read, write):
     )
     code = await cli._execute(
         AgentState(goal="Save"),
-        RuntimeConfig(),
+        RuntimeConfig(fewer_tools=False),  # Which tools exist, not which are described first.
         model="mock",
         base_url="http://local/v1",
         artifact_root=tmp_path / "runs",
@@ -673,7 +676,7 @@ async def test_create_cli_grant_composition(tmp_path, monkeypatch, read, write):
     )
     assert code == 0
     names = {t["name"] for t in requests[0]["tools"]}
-    assert len(names) == 11 + 3 * read + 4 * write
+    assert len(names) == 11 + (4 if sys.platform == "linux" else 3) * read + 4 * write
     assert {"workspace.edit", "workspace.organise", "workspace.undo"}.issubset(names) == write
     assert ("workspace.create" in names) == write and ("workspace.read" in names) == read
     probe(tmp_path)

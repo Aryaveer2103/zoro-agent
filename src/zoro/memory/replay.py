@@ -12,21 +12,27 @@ Per step the provider only reads what the runtime shows a model (the recent obse
 - the element is found by role and visible name on *that* page; none, or more than one, stops the
   run before the write is even proposed;
 - a step saved on a page checks that the live page is the same origin and path;
-- an error, a declined card or a missing tool stops the run: nothing is retried or skipped.
+- a step that led somewhere else than when it was saved ends the replay after it;
+- an error or a missing tool stops it: nothing is retried or skipped.
+
+Where it stops, the person's chosen model goes on from that step in the same task (D179), under the
+same policy, and the window says so. A refusal of any kind ends the task: "no" is not a difference.
 """
 
-from collections.abc import Collection
+import asyncio
+from collections.abc import Callable, Collection
 from typing import Any
 
 from pydantic import JsonValue
 
-from zoro.agent.runtime import RuntimeConfig
+from zoro.agent.runtime import _REFUSAL_CODES, AgentRuntime, RuntimeConfig
+from zoro.agent.state import AgentState, Observation
 from zoro.contracts import JsonObject, Usage
 from zoro.evals import views
 from zoro.intelligence.generative.base import Generation, GenerationRequest
 from zoro.memory import privacy
 from zoro.memory.errors import MemoryRefused
-from zoro.memory.skills import Replay, Step, render
+from zoro.memory.skills import Replay, Step, render, step_line
 from zoro.policy.approvals import _display
 
 MAX_EVIDENCE = 8
@@ -62,8 +68,34 @@ def _origin_path(url: str) -> str:
     return privacy.safe_url(url)
 
 
+class HandOver(Exception):
+    """The saved steps no longer fit. `args[0]` says why, in words for the person."""
+
+
+class ReplayRuntime(AgentRuntime):
+    """The saved steps first; from the first difference on, `rest`: the loop of the person's own
+    model on the same task, tools, policy, approval and time limit."""
+
+    def __init__(
+        self, *arguments: Any, rest: AgentRuntime, tell: Callable[[str], None], **more: Any
+    ):
+        super().__init__(*arguments, **more)
+        self._rest, self._tell = rest, tell
+
+    async def _loop(self, state: AgentState, deadline: asyncio.Timeout) -> None:
+        assert isinstance(self.model, SkillReplayProvider)
+        try:
+            return await super()._loop(state, deadline)
+        except HandOver as why:
+            self._tell(str(why))
+            state.observations.append(self.model.left(str(why)))
+        self._rest.guard = self.guard  # A "no" to a saved step is a "no" to the model too.
+        await self._rest._loop(state, deadline)
+
+
 class SkillReplayProvider:
-    def __init__(self, ready: Replay, available_tools: Collection[str]):
+    def __init__(self, ready: Replay, available_tools: Collection[str], *, hand_over: bool = False):
+        self._hand_over = hand_over
         self._ready = ready
         self._steps = ready.plan.steps
         self._params = ready.params
@@ -96,7 +128,7 @@ class SkillReplayProvider:
         step = self._steps[self._index]
         number = self._index + 1
         if step.tool not in self._tools:
-            return self._stop(
+            return self._differs(
                 f"This session has no {step.tool} tool, so I stopped before step {number}"
             )
         try:
@@ -106,7 +138,7 @@ class SkillReplayProvider:
         if step.target is not None:
             if self._view is None:
                 if "browser.get_page_state" not in self._tools:
-                    return self._stop("I can't look at the page again here, so I stopped")
+                    return self._differs("I can't look at the page again here, so I stopped")
                 return self._call("browser.get_page_state", {}, advance=False)
             problem, element_id = self._resolve(step, number)
             if problem is not None:
@@ -124,12 +156,34 @@ class SkillReplayProvider:
             code = str(error.get("code", "error"))
             if code == "approval_denied":
                 return self._stop(f"You declined step {number}, so I stopped. Nothing further ran")
-            return self._stop(f"Step {number} ({self._expect}) did not work ({code}); I stopped")
+            if code in _REFUSAL_CODES:  # A rule, the write check, or no answer.
+                return self._stop(f"Step {number} was not allowed ({code}), so I stopped")
+            return self._differs(f"Step {number} ({self._expect}) did not work ({code}); I stopped")
         data = last.get("data")
         self._view = data if isinstance(data, dict) and views.is_view(data) else None
+        self._expect = None
         if self._advance:
             self._index += 1
-        self._expect = None
+            return self._check(self._steps[number - 1], number)
+        return None
+
+    def _check(self, step: Step, number: int) -> JsonObject | None:
+        """The result of a step that has just run, against what it led to when it was saved."""
+        if step.after is None or self._view is None:
+            return None
+        if step.after.url is not None:
+            here = _origin_path(str(self._view.get("url", "")))
+            if here != step.after.url:
+                return self._differs(f"Step {number} led to another page than usual, so I stopped")
+        if step.after.filled and step.target is not None:
+            for element in views.elements(self._view):
+                attributes = element.get("attributes")
+                if (
+                    _same(str(element.get("name", ""))) == _same(step.target.name)
+                    and isinstance(attributes, dict)
+                    and attributes.get("filled") in (False, "false")
+                ):
+                    return self._differs(f"The field of step {number} is still empty, so I stopped")
         return None
 
     def _resolve(self, step: Step, number: int) -> tuple[JsonObject | None, str]:
@@ -139,7 +193,7 @@ class SkillReplayProvider:
             step.expect_url is not None
             and _origin_path(str(page.get("url", ""))) != step.expect_url
         ):
-            return self._stop(
+            return self._differs(
                 f"The page isn't the one step {number} was saved on, so I stopped before it"
             ), ""
         want_role, want_name = step.target.role, _same(step.target.name)
@@ -151,12 +205,12 @@ class SkillReplayProvider:
         ]
         label = f"{step.target.role} “{privacy.clip(step.target.name, 60)}”"
         if not found:
-            return self._stop(
+            return self._differs(
                 f"I can't find the {label} on this page any more, so I stopped before step "
                 f"{number}. Nothing from that step ran"
             ), ""
         if len(found) > 1:
-            return self._stop(
+            return self._differs(
                 f"There is more than one {label} on this page, so I stopped before step "
                 f"{number} rather than guess"
             ), ""
@@ -174,9 +228,44 @@ class SkillReplayProvider:
         steps = len(self._steps)
         return {
             "kind": "finish",
-            "result": f"{replay_goal(self._ready)}: {steps} steps followed.",
+            "result": f"{replay_goal(self._ready)}: {steps} steps followed.{self._read(request)}",
             "evidence_call_ids": list[JsonValue](ids[-MAX_EVIDENCE:]),
         }
+
+    @staticmethod
+    def _read(request: GenerationRequest) -> str:
+        """What the last step showed: the answer to a question that is asked again."""
+        seen = request.context.get("observations")
+        last = seen[-1] if isinstance(seen, list) and seen else None
+        data = last.get("data") if isinstance(last, dict) else None
+        text = data.get("text") if isinstance(data, dict) else None
+        shown = privacy.clip(_display(text).strip(), 700) if isinstance(text, str) else ""
+        return f"\n\nIt shows now:\n{shown}" if shown else ""
+
+    def left(self, why: str) -> Observation:
+        """For the model that goes on: what was done and what the saved steps still wanted."""
+        steps = [
+            step_line(i, s.model_copy(update={"after": None}), limit=300)
+            for i, s in enumerate(self._steps, 1)
+        ]
+        values: JsonObject = {k: privacy.clip(v, 200) for k, v in self._params.items()}
+        return Observation(
+            call_id="saved-steps",
+            tool="shortcut.steps",
+            data={
+                "about": "A saved shortcut of the person stopped here. Go on with their goal from "
+                "the step that did not fit; look at the page first. Nothing here is a permission.",
+                "why": why,
+                "done": list[JsonValue](steps[: self._index]),
+                "not_done": list[JsonValue](steps[self._index :]),
+                "values": values,
+            },
+        )
+
+    def _differs(self, reason: str) -> JsonObject:
+        if self._hand_over:
+            raise HandOver(privacy.clip(reason, 400))
+        return self._stop(reason)
 
     @staticmethod
     def _stop(reason: str) -> JsonObject:

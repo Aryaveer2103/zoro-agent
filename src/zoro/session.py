@@ -17,6 +17,7 @@ from zoro.agent.runtime import AgentRuntime, RuntimeConfig
 from zoro.agent.state import MEMORY_RECALL_ID as MEMORY_RECALL_ID  # Re-exported (D129.2).
 from zoro.agent.state import AgentState
 from zoro.contracts import exception_chain
+from zoro.engines.base import engine_of
 from zoro.intelligence.generative.base import GenerativeModelProvider
 from zoro.intelligence.generative.compatible import CompatibleProvider
 from zoro.policy.approvals import ApprovalDecision, PendingApproval
@@ -59,6 +60,9 @@ class Session:
     undo_history: int = 64
     documents: bool = False  # Document tools come with a folder that is chosen later.
     signed_in: bool = False  # The browser uses the person's own profile (D150, D157).
+    # D179: a saved shortcut (its provider, its config, whom to tell) goes before `model`.
+    first: "tuple[Any, RuntimeConfig, Callable[[str], None]] | None" = None
+    tell: Callable[[str], None] = lambda _: None  # Shows the person a line during a task.
 
     def private_pages(self) -> bool:
         """Whether pages can show what only this person sees: their own profile, or a browser they
@@ -369,14 +373,7 @@ async def run_goal(
 
         registry = GatedRegistry(registry, gate, state)
     try:
-        await AgentRuntime(
-            session.model,
-            registry,
-            config=session.config,
-            approval=approval,
-            checkpoint=checkpoint,
-            signed_in=session.private_pages,
-        ).run(state)
+        await _runtime(session, registry, approval, checkpoint).run(state)
     finally:
         try:
             path = write_state(state, session.artifact_root)
@@ -387,6 +384,61 @@ async def run_goal(
                 if run is not None:
                     await _end_journal(run, state, resume is not None)
     return path
+
+
+def _runtime(
+    session: Session, registry: ToolRegistry, approval: Approval, checkpoint: Checkpoint | None
+) -> AgentRuntime:
+    rest = _model_runtime(session, registry, approval, checkpoint)
+    if session.first is None:
+        return rest
+    from zoro.memory.replay import ReplayRuntime
+
+    provider, config, tell = session.first
+    return ReplayRuntime(
+        provider,
+        registry,
+        config=config,
+        approval=approval,
+        checkpoint=checkpoint,
+        signed_in=session.private_pages,
+        rest=rest,
+        tell=tell,
+    )
+
+
+def _model_runtime(
+    session: Session, registry: ToolRegistry, approval: Approval, checkpoint: Checkpoint | None
+) -> AgentRuntime:
+    """Zoro's own loop, or the one where the person's agent program thinks (D173)."""
+    chosen = engine_of(session.model)
+    if chosen is None:
+        return AgentRuntime(
+            session.model,
+            registry,
+            config=session.config,
+            approval=approval,
+            checkpoint=checkpoint,
+            signed_in=session.private_pages,
+        )
+    from zoro.engines.runtime import EngineRuntime
+    from zoro.task.fuel import FueledProvider
+    from zoro.task.relay import RelayProvider
+
+    fueled = session.model if isinstance(session.model, FueledProvider) else None
+    relay = fueled.inner if fueled is not None else None
+    return EngineRuntime(
+        chosen,
+        registry,
+        config=session.config,
+        approval=approval,
+        checkpoint=checkpoint,
+        signed_in=session.private_pages,
+        spend=fueled.spend if fueled is not None else lambda _: True,
+        hand_over=relay.hand_over if isinstance(relay, RelayProvider) else None,
+        tell=session.tell,
+        others=session.model,
+    )
 
 
 async def _end_journal(run: Any, state: AgentState, resumed: bool) -> None:

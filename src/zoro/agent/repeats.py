@@ -47,6 +47,12 @@ class RepeatGuard:
         self.newest: JsonObject | None = None
         self.declines = 0
 
+    def carried(self) -> "RepeatGuard":
+        """For another model that goes on with the same task: a "no" stays a "no"."""
+        fresh = RepeatGuard()
+        fresh._declined, fresh.declines = set(self._declined), self.declines
+        return fresh
+
     def refusal(self, call: ToolCall, *, read: bool, idempotent: bool) -> tuple[str, str] | None:
         """(code, message) when this exact call must not run again now, else None."""
         key = _key(call)

@@ -15,6 +15,10 @@ from zoro.product import NAME
 class Notice(StrEnum):
     APPROVAL = "I need your OK for one step. Open my window to look at it."
     DONE = "Your task is finished."
+    TIMER = "Your timer has ended."
+    DOWNLOADED = "Your download is finished."
+    DOWNLOAD_STOPPED = "Your download ended without leaving a file."
+    WAITING = "A routine ran while you were away. Something waits for you in my window."
     STOPPED = "Your task stopped before it was finished."
 
 

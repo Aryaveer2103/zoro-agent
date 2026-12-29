@@ -76,6 +76,11 @@ class FueledProvider:
     def __init__(self, inner: GenerativeModelProvider, fuel: Fuel):
         self.inner, self.fuel = inner, fuel
 
+    def spend(self, usage: Usage) -> bool:
+        """For an engine, which makes its own calls: False once the limit is reached."""
+        self.fuel.add(usage, 0)
+        return self.fuel.used < self.fuel.limit
+
     async def generate(self, request: GenerationRequest) -> Generation:
         size = len(request.model_dump_json(exclude={"pictures"}).encode("utf-8"))
         if self.fuel.used + size // _CHARS_PER_TOKEN > self.fuel.limit:

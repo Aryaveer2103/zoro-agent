@@ -3,6 +3,23 @@
 The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## 1.0.0-alpha.3 (2026-12-29)
+
+- Use the Claude Code that you installed and signed in to. It thinks; Zoro gives it the tools, asks, records
+  and undoes. It runs in a sandbox and its own tools are off. See docs/ENGINES.md.
+- The model menu has three groups: your subscriptions, API keys, and models on this computer.
+- Exact small commands run without a model: open, find, list, undo, timers, volume, media keys, windows,
+  clock, battery, status, and "again", "a bit more", "undo that".
+- An answer from general knowledge says so and has a "Check it" button.
+- Far fewer tokens: only the tools that a task needs, only what changed on a page, and the answer together
+  with the last file change.
+- Shortcuts: after three successes of one kind Zoro offers to keep the steps. Your own sentence starts them
+  without a model. Each step is checked, and at the first difference your model goes on.
+- Short notes about apps and sites, only from tasks that worked. You can read, change and delete them.
+- A new tool finds files by name or text in the folder you chose (Linux).
+- If that program crashes, Zoro starts it again once, says so, and goes on from its own record.
+- docs/BENCHMARKS.md: scripts to measure all this yourself.
+
 ## 1.0.0-alpha.2 (2026-12-29)
 
 - ChatGPT effort settings, model discovery, clearer refusals and interruptible streaming.

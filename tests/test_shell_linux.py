@@ -117,12 +117,12 @@ def test_another_users_connection_gets_no_answer(runtime, monkeypatch):
         monkeypatch.setattr(unix_instance, "_uid", lambda: os.getuid() + 1)
         client = socket.socket(socket.AF_UNIX)
         client.connect(str(runtime / "zoro" / "shell.sock"))
-        client.sendall(b"toggle\n")
         client.settimeout(2)
         try:
+            client.sendall(b"toggle\n")
             reply = client.recv(16)
-        except ConnectionResetError:
-            reply = b""  # Closed unread: the kernel resets it.
+        except (ConnectionResetError, BrokenPipeError):
+            reply = b""  # Closed unread, after or already before the word was sent.
         assert reply == b""  # Dropped without an answer.
         client.close()
         assert seen == []

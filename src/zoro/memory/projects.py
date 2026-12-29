@@ -271,6 +271,8 @@ def delete(conn: sqlite3.Connection, project_id: str) -> dict[str, int]:
     conn.execute("DELETE FROM runs WHERE project_id = ?", (project_id,))  # steps, metrics, search
     conn.execute("DELETE FROM memories WHERE project_id = ?", (project_id,))  # revisions, search
     conn.execute("DELETE FROM skills WHERE project_id = ?", (project_id,))  # versions, search
+    conn.execute("DELETE FROM habits WHERE project_id = ?", (project_id,))
+    conn.execute("DELETE FROM app_notes WHERE project_id = ?", (project_id,))
     conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))  # folder notes
     conn.execute("DELETE FROM meta WHERE key = ? AND value = ?", (ACTIVE_KEY, project_id))
     for index in ("runs_fts", "memories_fts", "skills_fts"):

@@ -21,7 +21,7 @@ from typing import Any, Protocol
 
 from zoro.agent.state import AgentState, Observation
 from zoro.memory import requests as memory_requests
-from zoro.memory import schema, skills
+from zoro.memory import schema, shortcuts, skills
 from zoro.memory.errors import MemoryRefused, MemoryStoreError
 from zoro.memory.ids import new_id
 from zoro.memory.privacy import clip, one_line
@@ -89,6 +89,8 @@ class MemoryPanel:
         self.project: dict[str, str] | None = None  # The active project: its id and name.
         self.project_ids: dict[str, str] = {}  # name key -> id, for "status of <project>".
         self._offer: skills.SkillDraft | None = None  # A proposal only; nothing is saved.
+        self._times = 1  # How often a task of this kind has worked (D179).
+        self._spoken: list[shortcuts.Spoken] = []  # The sentences that start a shortcut.
         self._decision: _Decision | None = None
         self.scope: str | None = None  # The active project (6.5); None until one is chosen.
         self._switching = False  # True from the start of a project switch until it is settled.
@@ -118,6 +120,10 @@ class MemoryPanel:
             "skill.review": self._review_lesson,
             "skill.propose": self._skill_propose,
             "skill.dismiss": self._skill_dismiss,
+            "note.list": self._note_list,
+            "note.add": self._note_add,
+            "note.edit": self._note_edit,
+            "note.delete": self._note_delete,
             "correct": self._correct,
             "project.list": self._project_list,
             "project.get": self._project_get,
@@ -167,9 +173,10 @@ class MemoryPanel:
         and the project names the shell recognises in "status of <project>"."""
         service = self.service
         if service is None:
-            self.remembered, self.project_ids = [], {}
+            self.remembered, self.project_ids, self._spoken = [], {}, []
         else:
             try:
+                self._spoken = await service.phrases(self.scope)
                 self.remembered = await service.remembered(self.scope)
                 self.project_ids = await service.project_names()
                 if self.scope is not None:
@@ -195,6 +202,8 @@ class MemoryPanel:
                     "name": self._offer.name,
                     "steps": list(self._offer.summary),
                     "tools": list(self._offer.tools),
+                    "times": self._times,
+                    "phrases": list(self._offer.plan.phrases),
                 }
                 if self._offer is not None
                 else None
@@ -205,17 +214,30 @@ class MemoryPanel:
 
     def offer_skill(self, state: AgentState) -> None:
         """After a successful multi-step task: offer (never save) to remember the procedure."""
-        self._offer = None
+        self._offer, self._times = None, 1
         if self.service is None:
             return
-        try:
-            self._offer = skills.draft_from_run(state)
-        except MemoryRefused:
-            self._offer = None  # Not a procedure worth keeping, or not a learnable one.
+        kind = self.service.kind
+        if kind is not None and kind.draft.source_run_id == state.task_id:
+            self._offer, self._times = kind.draft, kind.times
 
     def offer_lesson(self, draft: skills.SkillDraft) -> None:
         self._offer = draft
         self._host._publish()
+
+    def shortcut(self, command: str) -> tuple[shortcuts.Spoken, dict[str, str]] | None:
+        """The saved shortcut that this whole sentence names. Reads only what is in memory."""
+        return shortcuts.match(command, self._spoken) if self.service is not None else None
+
+    async def ready_shortcut(
+        self, found: tuple[shortcuts.Spoken, dict[str, str]], scope: str | None
+    ) -> skills.Replay | None:
+        """Its steps, if they are still the ones that the sentence stood for."""
+        try:
+            ready = await self._svc().skill_for_replay(found[0].skill_id, found[1], scope)
+        except (MemoryStoreError, MemoryRefused):
+            return None
+        return ready if ready.version == found[0].version else None
 
     def clear_offer(self) -> None:
         self._offer = None
@@ -234,7 +256,7 @@ class MemoryPanel:
         except (MemoryStoreError, MemoryRefused):
             self._log.add("memory", "Memory could not be read; this task runs without it")
             return
-        if recall.items:
+        if recall.items or recall.notes:
             state.observations.append(
                 Observation(call_id=MEMORY_RECALL_ID, tool="memory.recall", data=recall.as_data())
             )
@@ -529,18 +551,35 @@ class MemoryPanel:
             raise MemoryRefused("That skill is not in your skills")
         return found
 
+    async def _note_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await self._svc().app_notes()
+
+    async def _note_add(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await self._svc().add_app_note(params["app"], params["note"])
+
+    async def _note_edit(self, params: dict[str, Any]) -> dict[str, Any]:
+        return await self._svc().edit_app_note(params["id"], params["note"])
+
+    async def _note_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"deleted": await self._svc().delete_app_note(params["id"])}
+
     async def _skill_edit(self, params: dict[str, Any]) -> dict[str, Any]:
-        return await self._svc().edit_skill(
+        edited = await self._svc().edit_skill(
             params["id"],
             name=params["name"],
             description=params["description"],
             defaults=params["defaults"],
+            phrases=params["phrases"],
             change_note=params["change_note"],
             project_id=self.scope,
         )
+        self._spoken = await self._svc().phrases(self.scope)
+        return edited
 
     async def _skill_enable(self, params: dict[str, Any]) -> dict[str, Any]:
-        return await self._svc().set_skill_enabled(params["id"], params["on"], self.scope)
+        changed = await self._svc().set_skill_enabled(params["id"], params["on"], self.scope)
+        self._spoken = await self._svc().phrases(self.scope)
+        return changed
 
     async def _skill_delete(self, params: dict[str, Any]) -> dict[str, bool]:
         service, skill_id, scope = self._svc(), params["id"], self.scope
@@ -559,6 +598,7 @@ class MemoryPanel:
         async def apply() -> str:
             if not await service.delete_skill(skill_id, scope):
                 raise MemoryRefused("That skill is already gone")
+            self._spoken = await service.phrases(self.scope)
             return "Deleted that skill"
 
         return self._open("skill.delete", facts, {"versions": len(found["versions"])}, apply)
@@ -620,14 +660,17 @@ class MemoryPanel:
                 f"You already have a skill called “{one_line(name)[:40]}”; rename or delete it "
                 "first, then I can offer this one again"
             )
+        said = "\n".join(draft.plan.phrases)
         facts = [
             ("Skill", name),
             ("Steps", steps),
+            ("Starts when you say", said or "nothing yet: run it under Skills"),
             ("Needs", ", ".join(draft.tools)),
             (
                 "Replay",
-                "Each replay looks at the page again, finds every target again, stops if "
-                "anything changed and asks before every write. A skill grants no permission.",
+                "Each replay looks at the page again, finds every target again, checks each "
+                "result and asks before every write. If anything changed it stops there and your "
+                "chosen model goes on. A skill grants no permission.",
             ),
             (
                 "What happens",
@@ -641,6 +684,7 @@ class MemoryPanel:
             # nothing is renamed and nothing else is saved.
             await service.save_skill(draft, name, "", scope)
             self._offer = None
+            self._spoken = await service.phrases(self.scope)
             return f"Saved the skill “{one_line(name)[:40]}”. It is under Skills"
 
         return self._open("skill.save", facts, {"steps": len(draft.summary)}, apply)

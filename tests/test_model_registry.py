@@ -19,11 +19,12 @@ def test_registry_has_one_immutable_spec_per_provider():
         "ollama",
         "lmstudio",
         "chatgpt",
+        "claude-code",
     }
-    assert len(PROVIDERS) == 10
+    assert len(PROVIDERS) == 11
     for spec in PROVIDERS:
         assert spec.kind in ("native", "compatible")
-        assert spec.auth_kind in ("none", "api_key", "oauth")
+        assert spec.auth_kind in ("none", "api_key", "oauth", "engine")
         assert spec.model_list_source in ("static", "/models endpoint")
         with pytest.raises((AttributeError, TypeError)):
             spec.id = "changed"

@@ -1155,6 +1155,17 @@ NOTICES: dict[str, tuple[Slots, dict[tuple[str, str], str]]] = {
             ("professional", "hi-en"): "{project} ka status, sirf us project ke records se.",
         },
     ),
+    "quick": (
+        {},
+        {
+            ("friendly", "en"): "Done without a model.",
+            ("calm", "en"): "Done without a model.",
+            ("professional", "en"): "Completed without a model.",
+            ("friendly", "hi-en"): "Bina model ke ho gaya.",
+            ("calm", "hi-en"): "Bina model ke ho gaya.",
+            ("professional", "hi-en"): "Bina model ke complete hua.",
+        },
+    ),
     "grant_change": (
         {"folder": str},
         {
@@ -1200,6 +1211,7 @@ SAMPLE_SLOTS: dict[str, dict[str, Any]] = {
     "grant_change": {"folder": "Downloads"},
     "grant_read": {"folder": "Downloads"},
     "project_status": {"project": "Pramaan"},
+    "quick": {},
     "suggest_files": {"count": 5, "folder": "Downloads"},
     "suggest_app": {"app": "excel.exe"},
     "notify_waiting": {"count": 2},

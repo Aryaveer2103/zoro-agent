@@ -42,7 +42,7 @@ LABELS = {
     "memory.confirm": ["Memory", "Where from", "Date", "What happens"],
     "memory.delete": ["Memory", "Where from", "What happens"],
     "run.delete": ["Run", "When", "What happens"],
-    "skill.save": ["Skill", "Steps", "Needs", "Replay", "What happens"],
+    "skill.save": ["Skill", "Steps", "Starts when you say", "Needs", "Replay", "What happens"],
     "skill.delete": ["Skill", "What happens"],
     "correction.memory": ["You said", "Memory", "Replaces", "What happens"],
     "correction.skill": ["You said", "Skill", "Change", "What happens"],

@@ -550,3 +550,9 @@ h3.mmeta { margin: var(--s3) 0 var(--s1); font-weight: 600; }
 #card-action dt { overflow-wrap: anywhere; }
 #card-technical { font-size: var(--fs-sm); margin-top: var(--s3); }
 #card-technical summary { cursor: pointer; width: fit-content; font-weight: 600; }
+
+.menu-group {
+  margin: 8px 12px 2px;
+  font-size: 12px;
+  color: var(--text-2);
+}

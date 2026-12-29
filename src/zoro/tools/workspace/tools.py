@@ -17,8 +17,17 @@ from zoro.intelligence.generative.base import (
     GenerativeModelProvider,
     ProviderError,
 )
+from zoro.platform import System, current
 from zoro.policy.risk import ActionRisk
-from zoro.tools.base import ApprovalDisplay, PreparedCall, ToolCall, ToolError, ToolSpec, whole
+from zoro.tools.base import (
+    ApprovalDisplay,
+    PreparedCall,
+    ToolCall,
+    ToolError,
+    ToolSpec,
+    lean_schema,
+    whole,
+)
 from zoro.tools.registry import ToolRegistry
 from zoro.tools.workspace.capability import WorkspaceCapability
 from zoro.tools.workspace.contracts import (
@@ -26,6 +35,8 @@ from zoro.tools.workspace.contracts import (
     MAX_OBSERVATION_BYTES,
     WorkspaceCreateArgs,
     WorkspaceCreateResult,
+    WorkspaceFindArgs,
+    WorkspaceFindResult,
     WorkspaceListArgs,
     WorkspaceListResult,
     WorkspaceReadArgs,
@@ -95,7 +106,7 @@ class _BoundTool[Args: BaseModel, Result: BaseModel]:
         return ToolSpec(
             name=self.name,
             description=self.description,
-            arguments=self.arguments.model_json_schema(),
+            arguments=lean_schema(self.arguments),
             result=self.result.model_json_schema(),
             risk=ActionRisk.READ,
         )
@@ -157,6 +168,17 @@ def register_workspace_tools(registry: ToolRegistry, capability: WorkspaceCapabi
         )
     )
 
+    if current() is System.LINUX:  # The Windows file layer has no search yet.
+        registry.register(
+            _BoundTool(
+                "workspace.find",
+                "Find files by words in their name or text; shows the line or the start",
+                WorkspaceFindArgs,
+                WorkspaceFindResult,
+                lambda args, call_id: capability.find(args, call_id),
+            )
+        )
+
 
 def _preview(content: str) -> str:
     prefix, marker = "[sanitised untrusted] ", " [shortened]"
@@ -190,7 +212,7 @@ class _CreateTool:
             name=self.name,
             description="Create a new UTF-8 file with approval. Never replace. "
             "Cite this receipt. content_sha256 is not a version.",
-            arguments=WorkspaceCreateArgs.model_json_schema(),
+            arguments=lean_schema(WorkspaceCreateArgs),
             result=WorkspaceCreateResult.model_json_schema(),
             risk=ActionRisk.LOCAL_WRITE,
         )

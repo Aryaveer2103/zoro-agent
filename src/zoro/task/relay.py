@@ -7,6 +7,7 @@ record goes along, so no action is repeated: what may have happened stays record
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
+from zoro.engines.base import engine_of
 from zoro.intelligence.generative.base import (
     Generation,
     GenerationRequest,
@@ -41,6 +42,20 @@ class RelayProvider:
         self._build, self._tell = build, tell
         self.handovers: list[Handover] = []
 
+    @property
+    def active(self) -> GenerativeModelProvider:
+        return self._current
+
+    async def hand_over(self, why: str) -> bool:
+        """An engine reached its limit: whether another model on the list goes on."""
+        if not self._others:
+            return False
+        try:
+            await self._next(why, engines=True)
+        except ProviderError:
+            return False
+        return True
+
     async def generate(self, request: GenerationRequest) -> Generation:
         while True:
             asked = request
@@ -54,13 +69,16 @@ class RelayProvider:
                 why = str(exc)
             await self._next(why)
 
-    async def _next(self, why: str) -> None:
+    async def _next(self, why: str, *, engines: bool = False) -> None:
+        """An engine runs a loop of its own, so it cannot take over a step of Zoro's loop."""
         while self._others:
             name = self._others.pop(0)
             try:
                 provider = await self._build(name)
             except (ValueError, ProviderError):
                 continue  # Its key is gone or it is unknown: the one after it.
+            if not engines and engine_of(provider) is not None:
+                continue
             step = Handover(self.name, name, why)
             self._current, self.name = provider, name
             self.handovers.append(step)

@@ -9,8 +9,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from zoro.agent.state import AgentState
-from zoro.memory import adapt, artifacts, data, metrics, profile, projects, runs, schema, skills
+from zoro.agent.state import AgentState, Status
+from zoro.memory import (
+    adapt,
+    artifacts,
+    data,
+    metrics,
+    profile,
+    projects,
+    runs,
+    schema,
+    shortcuts,
+    skills,
+)
 from zoro.memory.db import Database
 from zoro.memory.errors import MemoryRefused, StoreScrubIncomplete
 from zoro.memory.ids import check_id, check_scope, stamp
@@ -51,6 +62,7 @@ class MemoryService:
         self._max_runs = max_runs
         self._max_memories = max_memories
         self._max_skills = max_skills
+        self.kind: shortcuts.Kind | None = None  # The last task as something to repeat (D179).
 
     @classmethod
     async def open(
@@ -98,9 +110,18 @@ class MemoryService:
         scope, cap = check_scope(project_id), self._max_runs
         # Summarising and redacting the run is CPU work: it happens on the worker, not the loop.
         # The run is over, so nothing mutates `state` while the worker reads it.
+        self.kind = None
         _, pruned = await self._run(
             lambda conn: runs.store_run(conn, runs.prepare_run(state, scope, skill), cap)
         )
+        if skill is None and state.status == Status.COMPLETED:
+            now = stamp()
+
+            def learn(conn: sqlite3.Connection) -> shortcuts.Kind | None:
+                shortcuts.keep_notes(conn, scope, state, now)
+                return shortcuts.count(conn, scope, state, now)
+
+            self.kind = await self._run(learn)
         if pruned:
             await self._db.scrub()  # A pruned run is a deleted run: its text leaves the WAL too.
 
@@ -265,6 +286,24 @@ class MemoryService:
         scope = check_scope(project_id)
         return await self._run(lambda conn: profile.remembered(conn, scope, min(limit, 10)))
 
+    # ------------------------------------------------------------------ shortcuts, app notes (D179)
+
+    async def phrases(self, project_id: str | None = None) -> list[shortcuts.Spoken]:
+        scope = check_scope(project_id)
+        return await self._run(lambda conn: shortcuts.phrases(conn, scope))
+
+    async def app_notes(self) -> dict[str, Any]:
+        return {"notes": await self._run(shortcuts.notes)}
+
+    async def add_app_note(self, app: str, note: str) -> dict[str, Any]:
+        return await self._run(lambda conn: shortcuts.put_note(conn, app, note, stamp()))
+
+    async def edit_app_note(self, note_id: str, note: str) -> dict[str, Any]:
+        return await self._run(lambda conn: shortcuts.edit_note(conn, note_id, note, stamp()))
+
+    async def delete_app_note(self, note_id: str) -> bool:
+        return await self._deleted(lambda conn: shortcuts.delete_note(conn, note_id))
+
     # ------------------------------------------------------------------ learned skills (6.3)
 
     async def save_skill(
@@ -318,6 +357,7 @@ class MemoryService:
         name: str | None = None,
         description: str | None = None,
         defaults: dict[str, str | None] | None = None,
+        phrases: list[str] | None = None,
         change_note: str = "",
         project_id: str | None = None,
     ) -> dict[str, Any]:
@@ -330,6 +370,7 @@ class MemoryService:
                 name=name,
                 description=description,
                 defaults=defaults,
+                phrases=phrases,
                 change_note=change_note,
                 now=now,
             )

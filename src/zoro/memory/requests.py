@@ -79,6 +79,10 @@ ParamName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 ParamValue = Annotated[str, StringConstraints(max_length=1000)]
 
 
+Phrase = Annotated[str, StringConstraints(max_length=160)]
+AppNote = Annotated[str, StringConstraints(min_length=1, max_length=120)]
+
+
 class SkillSearch(Model):
     query: Query
     offset: Offset = 0
@@ -98,7 +102,18 @@ class SkillEdit(Model):
     name: Name | None = None
     description: Description | None = None
     defaults: Annotated[dict[ParamName, ParamValue | None], Field(max_length=8)] | None = None
+    phrases: Annotated[list[Phrase], Field(max_length=5)] | None = None
     change_note: Annotated[str, StringConstraints(max_length=160)] = ""
+
+
+class NoteAdd(Model):
+    app: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    note: AppNote
+
+
+class NoteEdit(Model):
+    id: Id
+    note: AppNote
 
 
 class SkillEnable(Model):
@@ -170,6 +185,10 @@ ACTIONS: dict[str, type[Model]] = {
     "skill.review": LessonReview,
     "skill.propose": NoParams,
     "skill.dismiss": NoParams,
+    "note.list": NoParams,
+    "note.add": NoteAdd,
+    "note.edit": NoteEdit,
+    "note.delete": RecordId,
     "correct": Correct,
     "project.list": NoParams,
     "project.get": RecordId,

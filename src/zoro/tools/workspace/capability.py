@@ -13,6 +13,8 @@ from zoro.platform import Feature, PlatformUnavailable
 from zoro.tools.base import ToolError
 from zoro.tools.workspace import backend
 from zoro.tools.workspace.contracts import (
+    WorkspaceFindArgs,
+    WorkspaceFindResult,
     WorkspaceListArgs,
     WorkspaceListResult,
     WorkspaceReadArgs,
@@ -168,6 +170,9 @@ class WorkspaceCapability:
                 handle.close()
 
         return (await self._work(work)).content
+
+    async def find(self, args: WorkspaceFindArgs, call_id: str) -> WorkspaceFindResult:
+        return await self._work(lambda flag: backend.fs().find(self._owner.root, args, flag))
 
     async def list(self, args: WorkspaceListArgs, call_id: str) -> WorkspaceListResult:
         return await self._work(

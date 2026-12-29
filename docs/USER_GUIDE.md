@@ -22,6 +22,29 @@ If you reach a usage limit, wait for the allowance to return or choose another a
 Relay continues only with models you put on its list. **Manage usage** opens the provider's page.
 **Sign out** disconnects Zoro. If sign-in expires, choose **Continue with ChatGPT** again.
 
+## Use your own Claude Code
+
+If Claude Code is installed, Settings shows it with the next thing to do. **Sign in** opens the program's own
+sign-in in a terminal; Zoro does not see it. Then choose a `claude-code:` model under "Your subscriptions".
+It uses your plan and its limits. Anthropic's terms apply to you; [ENGINES.md](ENGINES.md) links them.
+Scheduled tasks and helpers need another model.
+
+## Small things without a model
+
+Write or say exactly that and nothing else: "open Downloads", "open example.com", "find invoice",
+"set a timer for 10 minutes", "volume down", "a bit more", "next song", "what time is it", "undo that",
+"what are you doing". Everything that is not exact goes to your model.
+
+## Shortcuts
+
+When the same kind of task has worked three times, Zoro offers to remember it. The card shows every step
+and the sentence that starts it, for example "search {text_1} in the shop". After that the sentence runs
+the steps without a model, and changes still ask. If a page looks different, Zoro says so and your model
+goes on. Under **Memory → Skills** you can change the sentences, switch a shortcut off or delete it.
+Zoro keeps no typed text. For now this works in the browser and for reading files.
+
+**Notes about apps** are on the same page. Zoro adds one only after a task that worked; you can add your own.
+
 ## Let Zoro work with files
 
 Type `/files` (or use the button on the right) and choose **one folder**. The choice lasts until you quit
