@@ -423,9 +423,13 @@ async def test_a_no_still_counts_after_the_program_was_started_again(settings):
     assert [r.status for r in state.tool_calls] == ["denied", "denied"]
 
 
-async def test_status_keeps_only_yes_or_no(settings):
+async def test_status_keeps_only_yes_or_no(settings, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "nobody"))  # Not this computer's own sign-in.
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     status = await ClaudeCode(PROGRAM, settings=settings).status()
     assert status.ready and status.version == "9.9.9" and "a@b.c" not in repr(status)
+    (settings / ".credentials.json").unlink()
+    assert not (await ClaudeCode(PROGRAM, settings=settings).status()).signed_in
 
 
 async def test_a_second_cancel_does_not_leave_the_program_behind():

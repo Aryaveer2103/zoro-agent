@@ -137,8 +137,10 @@ class ClaudeCode:
     def allow(self) -> None:
         orders.allow(self._settings)
 
-    @staticmethod
-    async def _ask(program: Path, *arguments: str) -> str:
+    async def _ask(self, program: Path, *arguments: str) -> str:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDECODE")}
+        if not self._own_folder:  # The same folder that a job uses.
+            env["CLAUDE_CONFIG_DIR"] = str(self._settings)
         try:
             process = await asyncio.create_subprocess_exec(
                 str(program),
@@ -146,7 +148,7 @@ class ClaudeCode:
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
-                env={k: v for k, v in os.environ.items() if not k.startswith("CLAUDECODE")},
+                env=env,
             )
         except OSError:
             return ""
