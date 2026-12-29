@@ -20,6 +20,11 @@ Query = Annotated[str, StringConstraints(max_length=schema.MAX_QUERY_CHARS)]
 Offset = Annotated[int, Field(ge=0, le=schema.MAX_OFFSET)]
 
 
+class LessonReview(Model):
+    name: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    count: int = Field(ge=1, le=30)
+
+
 class NoParams(Model):
     pass
 
@@ -160,6 +165,9 @@ ACTIONS: dict[str, type[Model]] = {
     "skill.enable": SkillEnable,
     "skill.delete": RecordId,
     "skill.run": SkillRun,
+    "skill.teach": NoParams,
+    "skill.finish": NoParams,
+    "skill.review": LessonReview,
     "skill.propose": NoParams,
     "skill.dismiss": NoParams,
     "correct": Correct,

@@ -840,3 +840,12 @@ def all_file_handles_released(monkeypatch):
     monkeypatch.setattr(windows.Handle, "close", close)
     yield
     assert not active
+
+
+async def test_deleting_just_the_last_newline_has_a_visible_before_and_after(env):
+    (env[0] / "a.txt").write_bytes(b"line\n")
+    _, shown = await prepared(
+        env, "edit", path="a.txt", replacements=[{"old": "line\n", "new": "line"}]
+    )
+    assert json.loads(dict(shown.fields)["Changes"]) == "+1 / -1"
+    assert any("no final newline" in row for row in shown.details)

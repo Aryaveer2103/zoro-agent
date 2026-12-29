@@ -465,6 +465,8 @@ class AgentRuntime:
             and o.call_id in citable
             and o.call_id != MEMORY_RECALL_ID  # Untrusted: it grounds no fact (D129.2).
         ]
+        for issued in citable - {MEMORY_RECALL_ID}:  # Zoro gave out this ID: no fact, a citation.
+            result = result.replace(issued, " ")
         known = {_number(n) for text in grounds for n in _NUMBER.findall(_nfkc(text))}
         return any(_number(n) not in known for n in _NUMBER.findall(_nfkc(result)))
 

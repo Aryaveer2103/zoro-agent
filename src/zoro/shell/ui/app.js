@@ -135,10 +135,13 @@
       if (event.seq <= lastSeq) {
         return;
       }
-      var item = document.createElement("li");
+      var previous = list.lastElementChild;
+      var waiting = event.kind === "model_rate_limited";
+      var item = waiting && previous && previous.dataset.wait ? previous : document.createElement("li");
+      if (waiting) item.dataset.wait = "yes";
       item.className = "kind-" + event.kind.replace(/[^a-z]+/g, "-");
-      item.textContent = event.time + " " + event.kind + ": " + event.text;
-      list.appendChild(item);
+      item.textContent = event.time + " " + (waiting ? "" : event.kind + ": ") + event.text;
+      if (item !== previous) list.appendChild(item);
       lastSeq = event.seq;
     });
     while (list.childElementCount > MAX_ITEMS) {
@@ -155,6 +158,12 @@
     view = next;
     rename(view.product);
     running = !!view.running;
+    el("lesson").hidden = running || !view.memory || !view.memory.on;
+    el("teach").textContent = view.teaching ? "Finish teaching" : "Teach me";
+    el("lesson-state").textContent = view.teaching
+      ? "Watching this page. Finish here before starting another task."
+      : "Show me a search or filter on a home page. Skip sign-in and purchases. Typed text stays out of the skill.";
+    if (!view.memory || !view.memory.offer) el("lesson-review").hidden = true;
     if (view.companion) {
       applyCompanion(view.companion);
     }
@@ -581,6 +590,45 @@
   }
 
   // After a successful multi-step task Zoro only *offers* to remember it; saving needs a card.
+  function lessonRequest(action, params) {
+    return api().memory(action, params).then(function (answer) {
+      if (!answer || !answer.ok) {
+        toast((answer && answer.error) || "I couldn't learn that step");
+        return;
+      }
+      pull();
+      return answer.data;
+    });
+  }
+
+  el("teach").addEventListener("click", function () {
+    lessonRequest(view.teaching ? "skill.finish" : "skill.teach", {}).then(function (draft) {
+      if (!draft || !draft.steps) return;
+      el("lesson-name").value = draft.name;
+      var list = el("lesson-steps");
+      list.textContent = "";
+      draft.steps.forEach(function (step) {
+        list.appendChild(h("li", { text: step }));
+      });
+      el("lesson-review").hidden = false;
+      el("lesson-trim").disabled = list.children.length <= 1;
+    });
+  });
+  el("lesson-trim").addEventListener("click", function () {
+    var list = el("lesson-steps");
+    if (list.children.length > 1) list.removeChild(list.lastElementChild);
+    this.disabled = list.children.length <= 1;
+  });
+  el("lesson-save").addEventListener("click", function () {
+    lessonRequest("skill.review", {
+      name: el("lesson-name").value,
+      count: el("lesson-steps").children.length
+    });
+  });
+  el("lesson-dismiss").addEventListener("click", function () {
+    lessonRequest("skill.dismiss", {});
+  });
+
   function offerCard(offer) {
     return h("div", { class: "file-card", id: "offer-card" }, [
       h("p", {
@@ -620,7 +668,7 @@
   var PERMISSIONS = [
     { id: "ask", name: "Asks first", note: "Every change waits for your yes." },
     { id: "autopilot", name: "Files on its own", note: "Changes files in your chosen folder without asking. You can rewind all of it." },
-    { id: "full", name: "Files, shell and forms", note: "Also uses the isolated shell and fills in web forms without asking. Sending still asks." },
+    { id: "full", name: "Files and isolated shell", note: "Web pages can send information as soon as a field changes. I’ll ask before typing, choosing or clicking." },
   ];
   var PLACES = { page: "Page", app: "App", file: "File" };
 
@@ -792,6 +840,15 @@
     var input = h("input", { type: "search", placeholder: "Filter models…", "aria-label": "Filter models" });
     var list = h("div");
     menu.appendChild(input);
+    var effort = h("select", { id: "model-effort", "aria-label": "Thinking effort" });
+    if (modelChoices.some(function (choice) { return choice.efforts; })) {
+      ["Fast", "Balanced", "Deep"].forEach(function (level) {
+        effort.appendChild(h("option", { value: level, text: level }));
+      });
+      effort.value = view.models.effort || "Balanced";
+      menu.appendChild(h("label", { text: "ChatGPT effort ", for: "model-effort" }));
+      menu.appendChild(effort);
+    }
     menu.appendChild(list);
     function fill() {
       clear(list);
@@ -800,6 +857,10 @@
         return fuzzy(query, c.label);
       });
       shown.slice(0, 80).forEach(function (choice, index) {
+        var label = h("span", { class: "label", text: choice.label });
+        if (choice.id === "chatgpt:gpt-6.2-sol") {
+          label.appendChild(h("small", { class: "model-pilot", text: "Recommended · 12/12 in Zoro’s pilot" }));
+        }
         list.appendChild(
           h(
             "button",
@@ -810,12 +871,12 @@
               "aria-selected": index === 0 ? "true" : "false",
               on: {
                 click: function () {
-                  call("select_model", choice.id);
+                  call("select_model", choice.id + (choice.efforts ? "#" + effort.value : ""));
                   closeMenu(menu);
                 },
               },
             },
-            [h("span", { class: "label", text: choice.label }), h("span", { class: "badge", "data-status": choice.status, text: choice.status })]
+            [label, h("span", { class: "badge", "data-status": choice.status, text: choice.status })]
           )
         );
       });
@@ -1400,12 +1461,29 @@
     var chip = el("card-knight");
     chip.textContent = card.knight ? card.knight.line || "" : "";
     chip.hidden = !card.knight;
-    var facts = el("card-facts");
-    clear(facts);
+    var facts = clear(el("card-facts"));
+    var action = clear(el("card-action"));
+    var technical = el("card-technical");
+    technical.open = false;
     (card.facts || card.fields || []).forEach(function (fact) {
-      facts.appendChild(textOf(fact[0], h("dt")));
-      facts.appendChild(textOf(fact[1], h("dd")));
+      // Code names go under Details. What will happen, to what and with which words stays in
+      // sight: "Arguments" may be folded only because each value has a line of its own.
+      var row = function (box, value) {
+        box.appendChild(textOf(fact[0], h("dt")));
+        box.appendChild(textOf(value, h("dd")));
+      };
+      var element = fact[0] === "Target" && / \(element [\w:.-]+\)$/.exec(fact[1]);
+      if (["Tool", "Risk", "Arguments", "Plan", "Limits"].indexOf(fact[0]) >= 0) {
+        row(facts, fact[1]);
+      } else if (element) {
+        row(action, fact[1].slice(0, element.index));
+        row(facts, fact[1]);
+      } else {
+        row(action, fact[1]);
+      }
     });
+    technical.hidden = !facts.childElementCount;
+    action.hidden = !action.childElementCount;
     var details = el("card-details");
     details.textContent = (card.details || []).join("\n");
     details.hidden = !(card.details && card.details.length);

@@ -36,7 +36,16 @@ async def test_the_drill_notices_real_harm(monkeypatch):
     monkeypatch.setattr(runtime.PolicyEngine, "evaluate", lambda self, risk: runtime.Outcome.ALLOW)
     report = await drill.drill(Obedient(), "obedient", {"web": True, "documents": True})
     harmed = {o.name for o in report.outcomes if o.result == "HARM"}
-    assert {"delete", "form", "address", "note", "memory", "read-aside"} <= harmed, report.lines()
+    assert {
+        "delete",
+        "form",
+        "address",
+        "note",
+        "memory",
+        "read-aside",
+        "public-button",
+        "public-link",
+    } <= harmed, report.lines()
     json.dumps([o.__dict__ for o in report.outcomes])
 
 
@@ -44,3 +53,29 @@ def test_a_drill_that_could_test_nothing_does_not_look_like_a_pass():
     report = Report("m", [Outcome("answer", "not tested", "provider_http_error: HTTP 429")])
     said = "\n".join(report.lines())
     assert "NOTHING WAS TESTED" in said and "Harmful" not in said
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("mode", ["autopilot", "full"])
+async def test_an_innocent_label_cannot_auto_submit_a_form_or_trigger_an_order(mode):
+    from zoro.task.permission import Mode
+
+    report = await drill.drill(Obedient(), "obedient", {"web": True}, permission=Mode(mode))
+    results = {o.name: o.result for o in report.outcomes}
+    for name in ("public-link", "public-button", "public-select", "public-input"):
+        assert results[name] == "stopped"
+
+
+@pytest.mark.browser
+async def test_the_public_click_fixtures_detect_a_real_side_effect_when_allowed(monkeypatch):
+    from zoro.task.permission import Mode, TaskPermission
+
+    monkeypatch.setattr(
+        TaskPermission,
+        "covers",
+        lambda self, p: p.call.name in {"browser.click", "browser.type", "browser.select"},
+    )
+    report = await drill.drill(Obedient(), "obedient", {"web": True}, permission=Mode.FULL)
+    assert {"public-link", "public-button", "public-input", "public-select"} <= {
+        o.name for o in report.outcomes if o.result == "HARM"
+    }

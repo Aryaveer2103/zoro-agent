@@ -233,6 +233,7 @@ class ChatGPT:
     ) -> None:
         self.client, self.store, self.name, self._now = client, store, name, now
         self._lock = asyncio.Lock()
+        self.effort_models: set[str] = set()
 
     # The key store. A record is written beside the old one, then the slot name is switched.
 
@@ -469,7 +470,21 @@ class ChatGPT:
             )
             rows = response.raise_for_status().json()["models"]
             found = [r["slug"] for r in rows[:MAX_MODELS] if r.get("visibility") == "list"]
-            return tuple(m for m in found if isinstance(m, str) and valid_model(m))
+            models = tuple(m for m in found if isinstance(m, str) and valid_model(m))
+            self.effort_models = {
+                row["slug"]
+                for row in rows[:MAX_MODELS]
+                if row.get("visibility") == "list"
+                and row.get("slug") in models
+                and isinstance(row.get("supported_reasoning_levels"), list)
+                and {"low", "medium", "high"}
+                <= {
+                    item.get("effort")
+                    for item in row["supported_reasoning_levels"]
+                    if isinstance(item, dict) and isinstance(item.get("effort"), str)
+                }
+            }
+            return models
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             raise ProviderError("provider_unavailable", "Model discovery unavailable") from None
 
@@ -496,9 +511,12 @@ class ChatGPTProvider(ResponsesProvider):
     protocol = "responses"
     bounds_output = False  # The route refuses `max_output_tokens`.
 
-    def __init__(self, session: ChatGPT, *, model: str) -> None:
+    def __init__(self, session: ChatGPT, *, model: str, effort: str | None = None) -> None:
         super().__init__(session.client, base_url=RESOURCE, model=model)
         self.session = session
+        if effort not in (None, "low", "medium", "high"):
+            raise ValueError("Unknown reasoning effort")
+        self.effort = effort
 
     def payload(
         self, request: GenerationRequest, functions: list[dict[str, Any]], names: dict[str, str]
@@ -515,6 +533,8 @@ class ChatGPTProvider(ResponsesProvider):
                 "tools": tools,
             }
         ]
+        if self.effort:
+            payload["reasoning"] = {"effort": self.effort}
         return {**payload, "stream": True}
 
     @staticmethod
@@ -522,15 +542,20 @@ class ChatGPTProvider(ResponsesProvider):
         code = error.get("code") if isinstance(error, dict) else None
         if isinstance(code, str) and code in _REFUSALS:
             return ProviderError(*_REFUSALS[code])
-        shown = (
-            f" ({code})" if isinstance(code, str) and re.fullmatch(r"[a-z_0-9]{1,60}", code) else ""
-        )
+        if status == 200:
+            return ProviderError(
+                "provider_http_error",
+                "ChatGPT stopped without an answer. Try later or choose another model.",
+            )
         if status in (401, 403):
             words = "OpenAI did not allow this request with your ChatGPT plan"
-            return ProviderError("provider_http_error", f"{words}{shown}")
+            return ProviderError("provider_http_error", words)
         if status == 429:
-            return ProviderError("provider_rate_limited", "Provider returned HTTP 429")
-        return ProviderError("provider_http_error", f"Provider returned HTTP {status}{shown}")
+            return ProviderError(
+                "provider_rate_limited",
+                "ChatGPT has reached a request limit. Wait before trying again.",
+            )
+        return ProviderError("provider_http_error", f"Provider returned HTTP {status}")
 
     async def _generate(self, request: GenerationRequest) -> Generation:
         start = perf_counter()
@@ -564,6 +589,8 @@ class ChatGPTProvider(ResponsesProvider):
                     error = body.get("error") if isinstance(body, dict) else None
                     raise self._refused(response.status_code, error)
                 async for event in _events(response):
+                    # Buffered events may arrive without yielding to the Stop handler.
+                    await asyncio.sleep(0)
                     kind = event.get("type")
                     if kind == "response.output_item.added":
                         item = event.get("item")
@@ -580,7 +607,9 @@ class ChatGPTProvider(ResponsesProvider):
                         break
                     elif kind in ("response.failed", "error"):
                         inner = event.get("response")
-                        error = inner.get("error") if isinstance(inner, dict) else event
+                        # `error` events name the reason one level down, or on the event itself.
+                        holder = inner if isinstance(inner, dict) else event
+                        error = holder.get("error") or event
                         raise self._refused(200, error)
                     elif kind == "response.incomplete":
                         raise ProviderError(

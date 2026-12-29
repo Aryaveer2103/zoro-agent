@@ -1010,3 +1010,10 @@ async def test_the_run_sends_the_stored_key_and_the_env_variable_wins(monkeypatc
         for path in (tmp_path / name).rglob("*"):
             if path.is_file():
                 assert PLACEHOLDER_KEY not in path.read_text(encoding="utf-8", errors="replace")
+
+
+def test_chatgpt_route_cannot_be_declared_unmetered(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["profile", "--chatgpt", "--model", "fixture", "--unmetered"])
+    with pytest.raises(SystemExit):
+        profile.main()
+    assert "requires --token-cap" in capsys.readouterr().err

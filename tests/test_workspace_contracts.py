@@ -170,3 +170,22 @@ def test_workspace_invalid_arguments_name_fields_without_values():
     assert error.value.code == "invalid_arguments"
     assert str(error.value) == "Invalid fields: offset, expected_version"
     assert "CANARY" not in str(error.value)
+
+
+def test_file_tool_instructions_distinguish_versions_from_receipts_and_end_of_file():
+    from zoro.tools.workspace.tools import register_workspace_create
+
+    class Offline:
+        async def read(self, args, call_id):
+            raise AssertionError("the catalog must not open a file")
+
+        list = read
+
+    registry = ToolRegistry()
+    register_workspace_tools(registry, Offline())
+    register_workspace_create(registry, Offline())
+    wording = {item.name: item.description for item in registry.specs()}
+    assert "expected_version" in wording["workspace.read"]
+    assert "null" in wording["workspace.read"] and "next_offset" in wording["workspace.read"]
+    assert "content_sha256" in wording["workspace.create"]
+    assert "receipt" in wording["workspace.create"] and "version" in wording["workspace.create"]

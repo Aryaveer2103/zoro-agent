@@ -137,3 +137,15 @@ def test_size_limits_and_a_long_difference(folder, tmp_path, monkeypatch):
     monkeypatch.setattr(shadow_module, "MAX_FILES", 2)
     with pytest.raises(ShadowError, match="too large"):
         Shadow.make(folder, tmp_path / "again")
+
+
+@pytest.mark.parametrize("after", [b"a\rb\n", b"a\nb", "a\u2028b\n".encode()])
+def test_text_difference_keeps_line_boundaries_visible(after):
+    rows = shadow_module._difference(b"a\nb\n", after)
+    assert rows and all(row.isprintable() for row in rows)
+
+
+def test_a_permission_only_change_names_both_modes(folder, tmp_path):
+    tree = Shadow.make(folder, tmp_path / "staged")
+    (tree.copy / "photo.bin").chmod(0o750)
+    assert "0640 to 0750" in " ".join(tree.describe(tree.changes()))

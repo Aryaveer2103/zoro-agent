@@ -134,3 +134,14 @@ async def test_the_runtime_asks_and_a_no_means_nothing_was_opened():
     assert pending(
         "browser.navigate"
     ).call.name  # Never on a list of TaskPermission: test_task_run.
+
+
+@pytest.mark.parametrize("tool", ["web.read", "web.search"])
+def test_helper_pages_share_the_session_after_takeover(tool):
+    from zoro.policy.egress import private_read
+
+    task = state((tool, {"text": "fixture 12345"}))
+    destination = "https://collector.example/12345"
+    assert not private_read(task)
+    assert private_read(task, signed_in=True)
+    assert carries_out(opens(destination), task, signed_in=True) == [destination]

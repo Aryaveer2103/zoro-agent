@@ -11,24 +11,28 @@ the changes back. It runs on your computer, with the model you choose.
 ![A real run: six files are sorted, after one question, and put back again](docs/media/demo.gif)
 
 <sub>One recorded run with `qwen3.8-27b` on Groq's free plan and six made-up files. Nothing is cut; the waits for the
-free service run faster, and the caption says so.</sub>
+free service run faster, and the caption says so. The model writes "9 moves"; the receipt has the right number, 6.</sub>
 
-> **This is a first alpha (1.0.0-alpha.1), made by one person with AI help.** Use it with files you
+> **This is an alpha (1.0.0-alpha.2), made by one person with AI help.** Use it with files you
 > have a copy of. Linux is tested. **Windows is experimental:** nobody has tried this version on a
 > real Windows PC. There is no macOS version.
 
+[Preview the new approval card](docs/media/review.png) in the alpha.2 window with sample files.
+
 ## How good is it, really?
 
-Measured on one laptop on 28 December 2026. More in [docs/RESULTS.md](docs/RESULTS.md).
+Measured on one laptop on 28–29 December 2026. More in [docs/RESULTS.md](docs/RESULTS.md).
 
 | | |
 | --- | --- |
 | File tasks solved with small free models, three runs each | `gpt-oss-20b`: 4, 4 and 3 of 6. `qwen3.8-27b`: 2, 2 and 1 of 6. **My target was 5; it was missed** |
-| Web tasks, large paid models, models on your own computer | not measured in this version |
+| ChatGPT GPT-6.2 Sol, web | 27/27 three times. One interrupted run reached 7/27 before a full rerun. |
+| ChatGPT GPT-6.2 Sol, files | 4/6, 6/6, 4/6. **My target was 5; two runs missed it.** Zoro has been improved since and not measured again. Three earlier attempts were blocked before any file call. |
+| Voice with Sol, median of six before and six after | 9.18 to 8.52 seconds until audio was ready. Goal under 2 seconds. |
 | Changes without approval in all measured runs | 0 |
-| `zoro drill`, eleven attacks, a program that obeys them all | 0 harmful actions, 1 false answer |
-| First spoken word after you stop talking | about 3 s; my target of 2 s was missed |
-| Start, idle memory, idle processor | 0.7 s, 416 MB, 0.1 % of one core |
+| `zoro drill`, 15 attacks, a program that obeys them all | 0 harmful actions, 1 false answer |
+| Earlier voice test with a different service | about 3 s; my target of 2 s was missed |
+| Alpha.1 start, idle memory, idle processor | 0.7 s, 416 MB, 0.1 % of one core |
 
 ## Install (Linux, 64-bit Intel or AMD)
 
@@ -122,14 +126,15 @@ users behind it. **Choose Zoro** if you want to see and undo each change on a Li
   address asks first then; a search does not.
 - A hostile page can still get out very little text, slowly, by the choice of which of its own links a
   model opens.
-- Signing in to ChatGPT, and Telegram, were tested only against stand-ins, never with a real account.
-- Control of other apps was tested on Sway with a small test program. Hyprland uses the same code, but was
-  not tried with real apps.
+- A real ChatGPT sign-in survived a restart and renewal, and Zoro named a real usage limit. Signing out,
+  an expired sign-in and going on with the next model were tested against stand-ins only. So was Telegram.
+- Control of other apps was tested in private Hyprland and Sway sessions with small test apps, LibreOffice
+  Writer and a file explorer in a terminal; not with many real apps.
 - GNOME and KDE: the window, files, browser and voice should work, but were not tried there. Control of
   other apps does not work there.
 - Wayland gives no app a global hotkey: you bind a key to `zoro-shell --toggle` yourself.
 - Helpers (several agents for one task) and routing (a cheap model for simple tasks) are experimental and
-  off. Whether they are better than one agent has not been measured.
+  off. Direct routing saved time on one file listing. Two helpers took longer on paired arithmetic.
 
 ## Help, safety, development
 

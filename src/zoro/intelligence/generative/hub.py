@@ -30,6 +30,9 @@ KEYS_CLOSED = (
 )
 
 
+EFFORT = {"Fast": "low", "Balanced": "medium", "Deep": "high"}
+
+
 class ModelHub:
     def __init__(
         self,
@@ -49,6 +52,7 @@ class ModelHub:
         self.key_problem: str | None = None
         self._choices: dict[str, ModelChoice] = {}
         self._selected: ModelChoice | None = None
+        self._effort: str | None = None
         self._active: GenerativeModelProvider | None = None
         self._active_key: str | None = None
         self._verified: VerifiedModels | None = None
@@ -74,6 +78,16 @@ class ModelHub:
             return
         if self.scrub(choice.id) != choice.id or self.scrub(choice.base_url) != choice.base_url:
             raise ValueError("Model configuration contains secret material")
+        if choice.adapter == "chatgpt":
+            try:
+                available = await self.chatgpt.models()
+            except ProviderError:
+                if not await self.chatgpt.signed_in():
+                    raise ValueError("Choose a model after signing in to ChatGPT") from None
+                # No connection yet: keep what the person chose. `discover` looks again.
+                available = (choice.model,)
+            if choice.model not in available:
+                raise ValueError("Choose another model from your ChatGPT list")
         self._choices[choice.id] = choice
         await self.switch(choice.id)
 
@@ -82,6 +96,7 @@ class ModelHub:
             try:
                 if choice.adapter == "chatgpt":
                     models = await self.chatgpt.models()
+                    self._clear_chatgpt_choices()
                 else:
                     models = await discover_models(
                         self.client, choice, self._keys.get(choice.credential_id, "")
@@ -108,17 +123,27 @@ class ModelHub:
         if self._selected is not None and self._selected.provider.id == "compatible":
             seeds.append(self._selected)
         await asyncio.gather(*(one(c) for c in seeds))
+        self._clear_missing_selection()
+        chosen = self._selected
+        if chosen is not None and self._effort is None and self._supports_effort(chosen):
+            await self.switch(chosen.id)  # Chosen before the list was known: Balanced from now on.
 
-    async def switch(self, choice_id: str) -> None:
-        choice, key, provider = await self._build(choice_id)
+    async def switch(self, choice_id: str, *, effort: str | None = None) -> None:
+        choice, key, provider = await self._build(choice_id, effort=effort)
+        self._effort = (effort or "Balanced") if self._supports_effort(choice) else None
         self._active, self._selected, self._active_key = provider, choice, key
 
+    def _supports_effort(self, choice: ModelChoice) -> bool:
+        return choice.adapter == "chatgpt" and choice.model in self.chatgpt.effort_models
+
     async def _build(
-        self, choice_id: str
+        self, choice_id: str, *, effort: str | None = None
     ) -> tuple[ModelChoice, str | None, GenerativeModelProvider]:
         choice = self._choices.get(choice_id)
         if choice is None:
             raise ValueError("Choose a model from the picker")
+        if effort is not None and (effort not in EFFORT or not self._supports_effort(choice)):
+            raise ValueError("Choose an available effort")
         key = self._keys.get(choice.credential_id)
         if choice.provider.auth_kind != "none":
             try:
@@ -135,7 +160,8 @@ class ModelHub:
         if choice.adapter == "chatgpt":
             from zoro.intelligence.generative.chatgpt import ChatGPTProvider
 
-            provider = ChatGPTProvider(self.chatgpt, model=choice.model)
+            level = EFFORT[effort or "Balanced"] if self._supports_effort(choice) else None
+            provider = ChatGPTProvider(self.chatgpt, model=choice.model, effort=level)
         elif choice.adapter == "compatible":
             from zoro.intelligence.generative.compatible import CompatibleProvider
 
@@ -223,9 +249,20 @@ class ModelHub:
     async def chatgpt_sign_out(self, *, forget: bool = False) -> bool:
         confirmed = await self.chatgpt.sign_out(forget=forget)
         self._keys.pop("chatgpt", None)
-        for choice_id in [c.id for c in self._choices.values() if c.provider.id == "chatgpt"]:
-            del self._choices[choice_id]
+        self._clear_chatgpt_choices()
+        self._clear_missing_selection()
         return confirmed
+
+    def _clear_chatgpt_choices(self) -> None:
+        self._choices = {k: v for k, v in self._choices.items() if v.adapter != "chatgpt"}
+
+    def _clear_missing_selection(self) -> None:
+        if (
+            self._selected
+            and self._selected.adapter == "chatgpt"
+            and self._selected.id not in self._choices
+        ):
+            self._active = self._selected = self._active_key = self._effort = None
 
     async def keys_present(self) -> dict[str, bool]:
         """Presence only; values never leave this object."""
@@ -249,7 +286,10 @@ class ModelHub:
     async def generate(self, request: GenerationRequest) -> Generation:
         active = self._active
         if active is None:
-            raise ProviderError("provider_unavailable", "Choose a model first")
+            raise ProviderError(
+                "provider_unavailable",
+                "Choose a model first. Your previous choice may have been removed.",
+            )
         return await self._guarded(active, self._selected, self._active_key, request)
 
     async def _guarded(
@@ -282,10 +322,12 @@ class ModelHub:
     def view(self) -> dict[str, Any]:
         return {
             "selected": self.scrub(self._selected.id) if self._selected else None,
+            "effort": self._effort,
             "choices": [
                 {
                     "id": self.scrub(c.id),
                     "label": self.scrub(c.id),
+                    **({"efforts": list(EFFORT)} if self._supports_effort(c) else {}),
                     "status": self._verified.label(c.record_id) if self._verified else "untested",
                 }
                 for c in self._choices.values()

@@ -304,3 +304,19 @@ def test_choose_whisper_loads_the_cpu_folder_only_on_the_cpu():
     factory = _Factory(fail_cuda=True)
     loaded = engines.choose_whisper("big", factory, cuda_problem=None, warm=lambda m: None)
     assert factory.loads[-1] == ("big", "cpu") and not loaded.small
+
+
+def test_timing_table_separates_first_model_text_from_voice_rendering():
+    import runpy
+    from pathlib import Path
+
+    measure = runpy.run_path(str(Path(__file__).parents[1] / "scripts/measure_first_word.py"))
+    parts = measure["split_latency"](0.0, 0.4, 0.5, 1.2, 1.8, 2.0)
+    assert parts == {
+        "recognition ms": 400,
+        "dispatch ms": 100,
+        "first text ms": 700,
+        "phrase wait ms": 600,
+        "synthesis and playback ms": 200,
+    }
+    assert sum(parts.values()) == 2000

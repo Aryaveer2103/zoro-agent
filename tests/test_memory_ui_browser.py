@@ -922,3 +922,20 @@ def test_a_list_never_keeps_more_than_five_hundred_rows_in_the_page(page):
     assert page.locator("#history-list .mrow").count() == 500
     assert page.locator("#history-more").is_hidden()
     assert "first 500" in page.locator("#history-status").inner_text()
+
+
+def test_teach_review_renames_and_trims_before_the_card(page):
+    open_skills(page)
+    page.evaluate("""() => window.__zoro.setAnswer(action => ({
+        ok: true, data: action === 'skill.finish' ?
+        {name: 'My steps',steps:['1. Filter','2. Next']} : {}
+    }))""")
+    page.click("#teach")
+    assert ["memory", "skill.teach", {}] in calls(page)
+    set_view(page, base_view(teaching=True, memory={"on": True, "offer": None}))
+    page.click("#teach")
+    page.fill("#lesson-name", "My filter")
+    page.click("#lesson-trim")
+    page.click("#lesson-save")
+    assert ["memory", "skill.review", {"name": "My filter", "count": 1}] in calls(page)
+    assert not [c for c in calls(page) if c[0] == "memory_decide"]

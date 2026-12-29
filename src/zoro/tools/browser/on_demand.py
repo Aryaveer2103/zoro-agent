@@ -15,7 +15,8 @@ from zoro.tools.base import ToolError
 from zoro.tools.browser.playwright_backend import PlaywrightBackend
 
 _TOOLS = frozenset(
-    "navigate get_page_state click type select wait_for_text extract_text screenshot look scroll "
+    "begin_lesson navigate get_page_state "
+    "click type select wait_for_text extract_text screenshot look scroll "
     "tab download upload read_aside".split()
 )
 

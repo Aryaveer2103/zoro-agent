@@ -22,6 +22,7 @@ uv tool install --constraints constraints/uv-tool.txt --overrides constraints/uv
 uv run python scripts/test_shards.py              # offline tests, under a minute on 12 threads
 uv run python scripts/test_shards.py -m browser   # with Chromium and local pages
 uv run pytest -m linux_desktop                    # needs sway, wtype and dbus; its own private desktop
+                                                  # and Hyprland inside it, if installed
 uv run ruff check . && uv run ruff format --check .
 uv run mypy --platform win32                      # the platform the types are written for
 ```

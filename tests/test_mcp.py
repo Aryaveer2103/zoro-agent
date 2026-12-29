@@ -86,7 +86,13 @@ class TestInsideTheSandbox:
         granted = tmp_path / "granted"
         granted.mkdir()
         (granted / "a.txt").write_text("a")
-        entry = server(tmp_path, secrets=("TOKEN",), folder=str(granted))
+        info = granted.stat()
+        entry = server(
+            tmp_path,
+            secrets=("TOKEN",),
+            folder=str(granted),
+            folder_identity=(info.st_dev, info.st_ino),
+        )
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
@@ -206,3 +212,128 @@ async def test_adding_checks_everything_before_fetching_and_keeps_judgements(tmp
         await install.set_risk(store, "demo", "missing", "read")
     assert await install.remove(store, "demo") == ()
     assert store.load() == []
+
+
+def test_a_runtime_must_not_share_the_binarys_installation_tree(tmp_path, monkeypatch):
+    prefix = tmp_path / "person" / ".local"
+    node = prefix / "bin" / "node"
+    node.parent.mkdir(parents=True)
+    node.touch()
+    home = tmp_path / "server"
+    home.mkdir()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(sandbox, "problem", lambda: None)
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: str(node) if name == "node" else None)
+    sandbox.runtime.cache_clear()
+    try:
+        for command in ("/usr/bin/python3", "/opt/node/bin/node"):
+            launch = sandbox.prepare((command,), home)
+            try:
+                assert str(prefix) not in launch.argv
+                assert (str(node) in launch.argv) == (command == "/opt/node/bin/node")
+            finally:
+                launch.close()
+    finally:
+        sandbox.runtime.cache_clear()
+
+
+@pytest.mark.parametrize("replace_by_link", [True, False])
+async def test_mcp_grants_cannot_follow_a_replacement_directory(
+    tmp_path, monkeypatch, replace_by_link
+):
+    from zoro.mcp import install
+
+    async def discover(*_):
+        return ()
+
+    monkeypatch.setattr(install, "discover", discover)
+    granted = tmp_path / "grant"
+    granted.mkdir()
+    store = McpStore(tmp_path / "state" / "mcp.json")
+    await install.add(
+        store,
+        Secrets(),
+        name="demo",
+        source="program",
+        argv=("/usr/bin/true",),
+        folder=granted,
+        folder_write=True,
+    )
+    [entry] = store.load()
+    granted.rename(tmp_path / "original")
+    if replace_by_link:
+        other = tmp_path / "unrelated"
+        other.mkdir()
+        granted.symlink_to(other)
+    else:
+        granted.mkdir()
+    with pytest.raises(ToolError, match="changed"):
+        async with McpClient(entry, store.path.parent / "mcp", Secrets()) as client:
+            await client.list_tools()
+
+
+@pytest.mark.parametrize("via_plugin", [False, True])
+async def test_conflicting_installs_never_prompt_or_disturb_existing_slots(
+    tmp_path, monkeypatch, via_plugin
+):
+    import argparse
+
+    from zoro.mcp import cli
+    from zoro.plugins import cli as plugins
+
+    store = McpStore(tmp_path / "mcp.json")
+    store.save(
+        [McpServer(name="demo", source="program", argv=("/usr/bin/true",), secrets=("EXAMPLE",))]
+    )
+
+    class Fake:
+        async def set(self, *args):
+            pytest.fail("overwrote an occupied slot")
+
+        async def remove(self, *args):
+            pytest.fail("removed somebody else's slot")
+
+    def refuse_prompt(*_):
+        pytest.fail("prompted before checking the server name")
+
+    monkeypatch.setattr("getpass.getpass", refuse_prompt)
+    if via_plugin:
+        from test_plugins import EXAMPLE, change
+
+        root = tmp_path / "draft"
+        shutil.copytree(EXAMPLE, root)
+        change(
+            root, id="demo", program={"command": ["python3", "server.py"], "secrets": ["EXAMPLE"]}
+        )
+        monkeypatch.setattr(plugins, "CredentialStore", Fake)
+        monkeypatch.setattr(plugins, "server_store", lambda: store)
+        monkeypatch.setattr(plugins, "default_path", lambda: None)
+        monkeypatch.setattr("builtins.input", lambda *_: "yes")
+        with pytest.raises(StoreError, match="already"):
+            await plugins._main(argparse.Namespace(command="add", path=root, folder=None))
+    else:
+        monkeypatch.setattr(cli, "CredentialStore", Fake)
+        monkeypatch.setattr(cli, "store", lambda: store)
+        with pytest.raises(StoreError, match="already"):
+            await cli._main(
+                argparse.Namespace(
+                    command="add",
+                    name="demo",
+                    source="program",
+                    program=["/usr/bin/true"],
+                    host=[],
+                    secret=["EXAMPLE"],
+                    folder=None,
+                    write=False,
+                )
+            )
+
+
+async def test_another_installer_cannot_claim_the_same_pending_server(tmp_path):
+    from zoro.mcp import install
+
+    store = McpStore(tmp_path / "mcp.json")
+    async with install.new_credentials(store, Secrets(), "demo", ()):
+        with pytest.raises(StoreError, match="install"):
+            async with install.new_credentials(store, Secrets(), "demo", ()):
+                pytest.fail("both writers entered")

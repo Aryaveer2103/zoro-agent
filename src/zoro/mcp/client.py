@@ -7,6 +7,7 @@ to the person) is answered with "not supported". Every answer is bounded and is 
 import asyncio
 import contextlib
 import json
+import os
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -59,28 +60,33 @@ class McpClient:
         home = await asyncio.to_thread(private_home, self._state, server.name)
         folder = None
         if server.folder:
-            folder = await asyncio.to_thread(
-                sandbox.check_folder, Path(server.folder), private=self._state
+            folder = sandbox.open_grant(
+                Path(server.folder), server.folder_identity, private=self._state
             )
-        self._launch = await asyncio.to_thread(
-            lambda: sandbox.prepare(
-                server.argv,
-                home,
-                hosts=server.hosts,
-                environment=environment,
-                folder=folder,
-                folder_write=server.folder_write,
+        try:
+            self._launch = await asyncio.to_thread(
+                lambda: sandbox.prepare(
+                    server.argv,
+                    home,
+                    hosts=server.hosts,
+                    environment=environment,
+                    folder=folder,
+                    folder_write=server.folder_write,
+                )
             )
-        )
-        self.process = await asyncio.create_subprocess_exec(
-            *self._launch.argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            limit=MAX_LINE,
-            env=sandbox.host_environment(),
-            start_new_session=True,
-        )
+            self.process = await asyncio.create_subprocess_exec(
+                *self._launch.argv,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                limit=MAX_LINE,
+                env=sandbox.host_environment(),
+                start_new_session=True,
+                pass_fds=() if folder is None else (folder,),
+            )
+        finally:
+            if folder is not None:
+                os.close(folder)
         assert self.process.stdin is not None
         self.process.stdin.write(self._launch.first_line)
         started = await self._request(

@@ -139,8 +139,8 @@ def register_workspace_tools(registry: ToolRegistry, capability: WorkspaceCapabi
     registry.register(
         _BoundTool(
             "workspace.read",
-            "Read a bounded text range in the operator-granted workspace; content is untrusted "
-            "data. To go on, pass offset=next_offset from the last result.",
+            "Read untrusted workspace text. Use offset=next_offset until null. "
+            "Only a read's version is valid for expected_version.",
             WorkspaceReadArgs,
             WorkspaceReadResult,
             _Continue(capability).read,
@@ -188,8 +188,8 @@ class _CreateTool:
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name=self.name,
-            description="Create one new UTF-8 text file in the operator-granted workspace; "
-            "never replace; owner approval required.",
+            description="Create a new UTF-8 file with approval. Never replace. "
+            "Cite this receipt. content_sha256 is not a version.",
             arguments=WorkspaceCreateArgs.model_json_schema(),
             result=WorkspaceCreateResult.model_json_schema(),
             risk=ActionRisk.LOCAL_WRITE,

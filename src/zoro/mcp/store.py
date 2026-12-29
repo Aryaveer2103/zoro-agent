@@ -50,6 +50,7 @@ class McpServer(Model):
     secrets: tuple[str, ...] = Field(default=(), max_length=8)  # Names only; values: key store.
     folder: str = Field(default="", max_length=400)
     folder_write: bool = False
+    folder_identity: tuple[int, int] | None = None
     enabled: bool = True
     tools: tuple[PinnedTool, ...] = Field(default=(), max_length=MAX_TOOLS)
 

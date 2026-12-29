@@ -5,11 +5,15 @@ at that moment. Install scripts never run (npm) and only ready-made packages are
 """
 
 import asyncio
+import getpass
 import json
 import re
 import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
+from zoro.intelligence.generative.credentials import CredentialStore
 from zoro.mcp import sandbox
 from zoro.mcp.client import McpClient, Secrets, private_home
 from zoro.mcp.store import McpServer, McpStore, PinnedTool, StoreError, ToolRisk, pin
@@ -145,6 +149,52 @@ async def discover(server: McpServer, state: Path, secrets: Secrets) -> tuple[Pi
     )
 
 
+@asynccontextmanager
+async def new_credentials(
+    store: McpStore, keys: CredentialStore, name: str, names: tuple[str, ...]
+) -> AsyncIterator[None]:
+    """Check the ID and every slot before prompting. Never replace an abandoned slot."""
+    McpServer(name=name, source="program", argv=("/usr/bin/true",), secrets=names)
+    marker = store.path.with_suffix(".installing")
+    marker.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        marker.touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        raise StoreError("An MCP installation is already in progress") from None
+    try:
+        async with _stage_credentials(store, keys, name, names):
+            yield
+    finally:
+        marker.unlink()
+
+
+@asynccontextmanager
+async def _stage_credentials(
+    store: McpStore, keys: CredentialStore, name: str, names: tuple[str, ...]
+) -> AsyncIterator[None]:
+    if any(item.name == name for item in await asyncio.to_thread(store.load)):
+        raise StoreError(f"A server called {name} exists already")
+    if len(set(names)) != len(names):
+        raise StoreError("Each secret name must be unique")
+    slots = {label: f"mcp.{name}.{label}" for label in names}
+    for slot in slots.values():
+        if await keys.get(slot) is not None:
+            raise StoreError("This server already has a saved credential. Choose another name")
+    added: list[str] = []
+    try:
+        for label, slot in slots.items():
+            value = await asyncio.to_thread(getpass.getpass, f"{label} (not shown): ")
+            if await keys.get(slot) is not None:
+                raise StoreError("A credential appeared during installation. Choose another name")
+            await keys.set(slot, value)
+            added.append(slot)
+        yield
+    except BaseException:
+        for slot in added:
+            await keys.remove(slot)
+        raise
+
+
 async def add(
     store: McpStore,
     secrets: Secrets,
@@ -173,7 +223,10 @@ async def add(
     )
     if folder is not None:
         real = await asyncio.to_thread(sandbox.check_folder, folder, private=store.path.parent)
-        draft = draft.model_copy(update={"folder": str(real)})
+        info = await asyncio.to_thread(real.lstat)
+        draft = draft.model_copy(
+            update={"folder": str(real), "folder_identity": (info.st_dev, info.st_ino)}
+        )
     if not argv:
         source, argv = await fetch(name, source, state)
         draft = draft.model_copy(update={"source": source, "argv": argv})

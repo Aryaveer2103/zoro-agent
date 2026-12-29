@@ -101,15 +101,14 @@ async def test_purge_removes_every_zoro_key_and_prints_only_a_count(monkeypatch,
 
 
 def test_only_a_test_namespace_can_replace_the_credential_service(monkeypatch):
-    import importlib
+    import runpy
 
     from zoro.intelligence.generative import credentials
 
-    try:
-        monkeypatch.setenv("ZORO_CREDENTIAL_TEST_SERVICE", "Zoro.Test." + "a" * 32)
-        assert importlib.reload(credentials).SERVICE == "Zoro.Test." + "a" * 32
-        monkeypatch.setenv("ZORO_CREDENTIAL_TEST_SERVICE", "Other.App")
-        assert importlib.reload(credentials).SERVICE == "Zoro.ModelHub.v1"
-    finally:
-        monkeypatch.delenv("ZORO_CREDENTIAL_TEST_SERVICE")
-        importlib.reload(credentials)
+    # Reloading the shared module replaces CredentialError underneath existing importers.
+    def service(value):
+        monkeypatch.setenv("ZORO_CREDENTIAL_TEST_SERVICE", value)
+        return runpy.run_path(credentials.__file__)["SERVICE"]
+
+    assert service("Zoro.Test." + "a" * 32) == "Zoro.Test." + "a" * 32
+    assert service("Other.App") == "Zoro.ModelHub.v1"

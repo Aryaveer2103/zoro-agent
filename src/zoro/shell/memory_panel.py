@@ -115,6 +115,7 @@ class MemoryPanel:
             "skill.enable": self._skill_enable,
             "skill.delete": self._skill_delete,
             "skill.run": self._skill_run,
+            "skill.review": self._review_lesson,
             "skill.propose": self._skill_propose,
             "skill.dismiss": self._skill_dismiss,
             "correct": self._correct,
@@ -211,6 +212,10 @@ class MemoryPanel:
             self._offer = skills.draft_from_run(state)
         except MemoryRefused:
             self._offer = None  # Not a procedure worth keeping, or not a learnable one.
+
+    def offer_lesson(self, draft: skills.SkillDraft) -> None:
+        self._offer = draft
+        self._host._publish()
 
     def clear_offer(self) -> None:
         self._offer = None
@@ -574,6 +579,30 @@ class MemoryPanel:
         self._offer = None
         self._host._publish()
         return {}
+
+    async def _review_lesson(self, params: dict[str, Any]) -> dict[str, bool]:
+        from dataclasses import replace
+
+        draft = self._offer
+        if (
+            draft is None
+            or draft.source_run_id is not None
+            or params["count"] > len(draft.plan.steps)
+        ):
+            raise MemoryRefused("Demonstrate those steps again first")
+        steps = draft.plan.steps[: params["count"]]
+        used = {step.args.get("text") for step in steps if step.tool == "browser.type"}
+        plan = skills.SkillPlan(
+            steps=steps, params=[p for p in draft.plan.params if "{" + p.name + "}" in used]
+        )
+        self._offer = replace(
+            draft,
+            name=skills.exact_name(params["name"]),
+            plan=plan,
+            tools=tuple(skills.tools_of(plan)),
+            summary=draft.summary[: len(steps)],
+        )
+        return await self._skill_propose({})
 
     async def _skill_propose(self, params: dict[str, Any]) -> dict[str, bool]:
         """The person asked to review the offer: show exactly what would be saved."""

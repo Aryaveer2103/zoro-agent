@@ -130,13 +130,17 @@ def test_typed_characters_get_one_key_each_and_control_characters_none():
     assert "<K1> = 9;" in text and "key <K2> {[ End ]};" in text and text.endswith("\0")
 
 
-@pytest.fixture(scope="module")
-def report(tmp_path_factory):
+@pytest.fixture(scope="module", params=["sway", "hyprland"])
+def report(request, tmp_path_factory):
     if sys.platform != "linux" or private_desktop.MISSING:
         pytest.skip("needs sway, dbus-run-session and wtype")
+    hyprland = request.param == "hyprland"
+    if hyprland and private_desktop.hyprland_missing():
+        pytest.skip(private_desktop.hyprland_missing())
     folder = tmp_path_factory.mktemp("desk")
     child = Path(__file__).with_name("linux_desktop_child.py")
-    done = private_desktop.run(folder, [sys.executable, str(child), str(folder)])
+    command = [sys.executable, str(child), str(folder)]
+    done = private_desktop.run(folder, command, hyprland=hyprland)
     path = folder / "report.json"
     assert path.exists(), done.stderr[-3000:]
     return json.loads(path.read_text(encoding="utf-8"))

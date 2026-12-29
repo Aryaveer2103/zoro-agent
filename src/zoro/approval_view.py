@@ -97,9 +97,9 @@ def build(pending: PendingApproval) -> ApprovalView:
         site = target.origin or "site unknown"
     located = subject if site is None else f"{subject} at {site}"
     consequence = (
-        "local write may change local files"
+        "it may change files on this computer"
         if pending.risk == ActionRisk.LOCAL_WRITE
-        else "external write may change the page or remote data"
+        else "it may change the page or send something to this website"
     )
     notice = (
         f"Approval required: {call.name} on {located} {arguments} "

@@ -912,7 +912,8 @@ async def test_r11_the_panel_shows_an_expired_step_and_will_not_open_it(tmp_path
     assert row["state"] == "expired" and row["redo"] is False and "expired" in row["why"]
     answer = await rig.ask("queue.open", id=item["id"])
     assert answer["ok"] is False and "expired" in answer["error"]
-    assert world.effects == [] and not rig.h.view()["running"]
+    await rig.h.finished()  # The refusal is told first; then the window is free again.
+    assert world.effects == []
     await rig.stop()
 
 

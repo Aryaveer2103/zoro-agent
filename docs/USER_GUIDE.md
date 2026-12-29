@@ -8,6 +8,20 @@
    Service). Zoro never writes it to a file. In a terminal: `zoro-models add groq`.
 3. Type a task. `/` shows the commands and Ctrl+K shows all actions.
 
+## Continue with ChatGPT
+
+Open Settings and choose **Continue with ChatGPT**. Finish in your browser and return to Zoro.
+Use the model button beside the message box to choose a model listed for your plan. Zoro keeps
+the sign-in in your system keyring. You can close and reopen the window without signing in again.
+
+When the picker offers effort, choose **Fast** for short requests, **Balanced** for everyday work
+(the default), or **Deep** for harder tasks. Set it before you pick the model. Zoro remembers the
+model, but starts again with Balanced.
+
+If you reach a usage limit, wait for the allowance to return or choose another available model.
+Relay continues only with models you put on its list. **Manage usage** opens the provider's page.
+**Sign out** disconnects Zoro. If sign-in expires, choose **Continue with ChatGPT** again.
+
 ## Let Zoro work with files
 
 Type `/files` (or use the button on the right) and choose **one folder**. The choice lasts until you quit
@@ -25,7 +39,7 @@ Zoro refuses to overwrite it and says so.
 | --- | --- | --- | --- | --- |
 | **Asks first** (default) | asks | asks | asks | asks |
 | **Files on its own** | does it, you can rewind | asks | asks | asks |
-| **Files, shell and forms** | does it, you can rewind | fills them in; every click asks | does it | asks |
+| **Files and isolated shell** | does it, you can rewind | asks before typing, selecting or clicking | does it | asks |
 
 The choice goes back to "Asks first" when the task ends; the widest one also ends by itself after a while. In all three,
 Zoro never types passwords, codes or card numbers, and refuses buttons whose words say that they pay or
@@ -133,3 +147,15 @@ the sites they need.
 
 The code has a Windows installer, `installer/install.ps1`, and automatic tests run on Windows. Nobody has
 used this version on a real Windows PC. Expect problems, and please report them.
+
+## Teach me
+
+Open a site's home page in Zoro's temporary Chromium window. When the task ends, go to
+**Memory → Teach me**. Try a search field labelled Search, then a Filter button on that same
+page. Click **Finish teaching**. Read the steps, rename the skill or remove trailing steps.
+**Review and save** opens a separate approval card. Discard drops the draft.
+
+The demonstration accepts a small set of named controls on one page. It stores a blank parameter
+for text. You supply it at replay. Forms, frames, account profiles, navigation, passwords and
+shopping are outside this first version. Each replay finds the controls again and applies the
+usual permissions. A changed or ambiguous target can stop replay.

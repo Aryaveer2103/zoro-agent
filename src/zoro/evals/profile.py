@@ -349,6 +349,8 @@ class CappedProvider:
 
 
 def billing_note(args: argparse.Namespace) -> str:
+    if getattr(args, "chatgpt", False):
+        return f"ChatGPT sign-in. Shared reported token cap: {args.token_cap}."
     cap = getattr(args, "paid_cap_usd", None)
     return (
         "Endpoint unmetered confirmed by operator."
@@ -962,14 +964,20 @@ async def _run(args: argparse.Namespace, tasks: list[EvalTask | LiveTask]) -> No
             httpx.AsyncClient(timeout=httpx.Timeout(30, read=args.timeout)) as client,
             EvalNetwork(SITE_HOST, respond_v2 if v2 else respond) as network,
         ):
-            hosted: GenerativeModelProvider = CompatibleProvider(
-                client,
-                base_url=args.base_url,
-                model=args.model,
-                api_key=await _resolve_api_key(args.base_url),
-                reasoning_effort=args.reasoning_effort,
-                action_format=args.action_format,
-            )
+            hosted: GenerativeModelProvider
+            if getattr(args, "chatgpt", False):
+                from zoro.evals.chatgpt import signed_in_provider
+
+                hosted = await signed_in_provider(client, args.model, args.ledger, args.token_cap)
+            else:
+                hosted = CompatibleProvider(
+                    client,
+                    base_url=args.base_url,
+                    model=args.model,
+                    api_key=await _resolve_api_key(args.base_url),
+                    reasoning_effort=args.reasoning_effort,
+                    action_format=args.action_format,
+                )
             cap = getattr(args, "paid_cap_usd", None)
             if cap is not None:
                 hosted = CappedProvider(hosted, cap_usd=cap)
@@ -1037,7 +1045,10 @@ def main() -> None:
         help='Phase T persona comparison: RuntimeConfig(persona="") (D126)',
     )
     parser.add_argument("--model", default=os.getenv("ZORO_MODEL"))
-    parser.add_argument("--base-url", default=os.getenv("ZORO_BASE_URL"))
+    parser.add_argument("--base-url")
+    parser.add_argument("--chatgpt", action="store_true")
+    parser.add_argument("--token-cap", type=int)
+    parser.add_argument("--ledger", type=Path)
     parser.add_argument("--unmetered", action="store_true")
     parser.add_argument(
         "--paid-cap-usd",
@@ -1089,7 +1100,23 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, default=Path("artifacts/evals/restart-live"))
     args = parser.parse_args()
-    if not args.model or not args.base_url:
+    if args.chatgpt:
+        if not args.token_cap or not 0 < args.token_cap <= 2_500_000 or not args.ledger:
+            parser.error("--chatgpt requires --token-cap (1 to 2500000) and --ledger")
+        if (
+            args.base_url
+            or args.unmetered
+            or args.paid_cap_usd is not None
+            or args.reasoning_effort
+        ):
+            parser.error("Use only the signed-in ChatGPT route and token meter")
+        if not args.model or args.action_format != "tools":
+            parser.error("ChatGPT requires a model and tools mode")
+    else:
+        if args.ledger or args.token_cap is not None:
+            parser.error("Token ledger requires ChatGPT")
+        args.base_url = args.base_url or os.getenv("ZORO_BASE_URL")
+    if not args.model or (not args.chatgpt and not args.base_url):
         parser.error("Existing model and endpoint are required; no model is selected automatically")
     if not math.isfinite(args.min_call_interval) or args.min_call_interval < 0:
         parser.error("Minimum call interval must be finite and nonnegative")
@@ -1139,7 +1166,7 @@ def main() -> None:
     print(f"Selection: {[task.id for task in tasks]}; maximum {ceiling} model calls", flush=True)
     if args.paid_cap_usd is not None and not 0 < args.paid_cap_usd <= 2:
         parser.error("The spending cap must be above $0 and at most $2")
-    if not args.unmetered and args.paid_cap_usd is None:
+    if not args.chatgpt and not args.unmetered and args.paid_cap_usd is None:
         parser.error(
             "Metering is not confirmed unmetered: stop for operator approval before model calls"
         )
@@ -1153,6 +1180,9 @@ def main() -> None:
             )
             + "(300 seconds reserved for overhead)"
         )
+    if args.chatgpt:
+        asyncio.run(_run(args, tasks))
+        return
     hostname = urlsplit(args.base_url).hostname
     try:
         loopback = ip_address(hostname or "").is_loopback

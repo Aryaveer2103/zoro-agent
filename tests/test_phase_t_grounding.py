@@ -11,7 +11,15 @@ import pytest
 from phase_t_replay import RecordedSite, ReplayModel, load
 
 from zoro.agent.runtime import AgentRuntime, RuntimeConfig
-from zoro.agent.state import MEMORY_RECALL_ID, AgentState, Observation, Status
+from zoro.agent.state import (
+    MEMORY_RECALL_ID,
+    AgentState,
+    Failure,
+    Observation,
+    Status,
+    ToolRecord,
+)
+from zoro.tools.base import ToolCall
 from zoro.tools.browser.tools import register_browser_tools
 from zoro.tools.registry import ToolRegistry
 
@@ -143,3 +151,27 @@ async def test_without_tool_errors_the_finish_is_not_checked():
     steps = [_navigate(WEEKLY), _finish("The sales total is $1,284.50 and 99 more.")]
     state, _, _ = await replay(R1, steps)
     assert state.status == Status.COMPLETED
+
+
+@pytest.mark.parametrize(
+    ("said", "rejected"),
+    [
+        ("Done. Receipt: a68c8af95b0849c1b3d7b5ce14700064.", False),
+        ("Done. Receipt: a68c8af95b0849c1b3d7b5ce14700065.", True),  # Not an ID Zoro gave.
+        ("Done, 77 files. Receipt: a68c8af95b0849c1b3d7b5ce14700064.", True),
+    ],
+)
+def test_the_id_of_a_real_result_is_not_an_invented_number(said, rejected):
+    """The goal asked to cite the receipt, and an earlier call had failed: the digits inside the
+    ID that Zoro gave out itself were taken for facts nobody had seen."""
+    done, broken = "a68c8af95b0849c1b3d7b5ce14700064", "b" * 32
+    state = AgentState(goal="Create the note and cite its receipt")
+    for call_id, status in ((done, "succeeded"), (broken, "failed")):
+        call = ToolCall(id=call_id, name="workspace.create", arguments={})
+        state.tool_calls.append(ToolRecord(call=call, status=status))
+    failure = Failure(code="workspace_not_found", message="Not there")
+    state.observations += [
+        Observation(call_id=done, tool="workspace.create", data={"created": True}),
+        Observation(call_id=broken, tool="workspace.create", error=failure),
+    ]
+    assert AgentRuntime._ungrounded(state, said) is rejected

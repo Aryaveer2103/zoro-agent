@@ -52,7 +52,7 @@ def test_ask_covers_nothing_and_autopilot_only_reversible_file_work():
 
 def test_full_never_covers_sending_deleting_installing_or_an_unclear_target():
     full = TaskPermission(Mode.FULL)
-    assert full.covers(pending("browser.type")) and full.covers(pending("execution.shell"))
+    assert full.covers(pending("execution.python")) and full.covers(pending("execution.shell"))
     for target in (
         None,
         link("Opening hours"),  # Any link can run a script that sends (D170).
@@ -73,9 +73,9 @@ def test_full_never_covers_sending_deleting_installing_or_an_unclear_target():
 def test_full_ends_by_itself_and_at_the_stop_key():
     now = [0.0]
     full = TaskPermission(Mode.FULL, clock=lambda: now[0])
-    assert full.left_s() == FULL_LIMIT_S and full.covers(pending("browser.type"))
+    assert full.left_s() == FULL_LIMIT_S and full.covers(pending("execution.shell"))
     now[0] = FULL_LIMIT_S
-    assert not full.covers(pending("browser.type")) and full.mode is Mode.ASK
+    assert not full.covers(pending("execution.shell")) and full.mode is Mode.ASK
     auto = TaskPermission(Mode.AUTOPILOT)
     auto.stop()
     assert not auto.covers(pending("workspace.edit"))
@@ -395,3 +395,8 @@ def test_a_receipt_never_claims_more_than_the_record():
     assert "tokens UNKNOWN, cost UNKNOWN" in text and len(receipt.done) == 1
     assert any("did what you wanted" in line for line in receipt.not_checked)
     json.dumps(receipt.view())
+
+
+@pytest.mark.parametrize("action", ["browser.type", "browser.select", "browser.click"])
+def test_even_an_empty_public_page_can_send_on_any_input_event(action):
+    assert not TaskPermission(Mode.FULL).covers(pending(action))

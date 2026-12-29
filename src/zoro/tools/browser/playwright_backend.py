@@ -268,6 +268,11 @@ class PlaywrightBackend:
         self._popup_tasks.add(task)
         task.add_done_callback(self._popup_tasks.discard)
 
+    async def begin_lesson(self) -> Any:
+        from zoro.memory.teach import Demonstration
+
+        return await Demonstration.start(self._current_page())
+
     def _current_page(self) -> Page:
         if self._page is None:
             if self._browser is not None or self._context is not None:

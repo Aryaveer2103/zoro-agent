@@ -33,7 +33,7 @@ def problem() -> str | None:
 class Runtime:
     """A language runtime outside /usr, mounted read-only."""
 
-    node: Path | None = None  # The folder that holds bin/node.
+    node: Path | None = None  # The executable alone, never its prefix.
     uv: Path | None = None  # The program itself.
 
 
@@ -46,11 +46,7 @@ def runtime() -> Runtime:
         real = Path(os.path.realpath(found))
         return None if real.is_relative_to("/usr") else real
 
-    node, home = outside_usr("node"), Path.home().resolve()
-    prefix = node.parent.parent if node is not None and node.parent.name == "bin" else None
-    if prefix is not None and (home == prefix or home.is_relative_to(prefix)):
-        prefix = None  # ~/bin/node: mounting its prefix would hand over the home folder.
-    return Runtime(prefix, outside_usr("uv"))
+    return Runtime(outside_usr("node"), outside_usr("uv"))
 
 
 def check_folder(folder: Path, *, private: Path) -> Path:
@@ -75,6 +71,29 @@ def check_folder(folder: Path, *, private: Path) -> Path:
     return real
 
 
+def open_grant(folder: Path, identity: tuple[int, int] | None, *, private: Path) -> int:
+    """Hold the approved directory through the mount, even if the path moves."""
+    try:
+        if identity is None or check_folder(folder, private=private) != folder:
+            raise ValueError
+        fd = os.open(
+            folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        )
+        try:
+            info = os.fstat(fd)
+            if (info.st_dev, info.st_ino) != identity:
+                raise ValueError
+            return fd
+        except BaseException:
+            os.close(fd)
+            raise
+    except (OSError, ToolError, ValueError, RuntimeError):
+        raise ToolError(
+            "mcp_folder_changed",
+            "The shared folder changed or needs permission again. Add the server again.",
+        ) from None
+
+
 @dataclass
 class Launch:
     argv: list[str]
@@ -94,7 +113,7 @@ def prepare(
     *,
     hosts: tuple[str, ...] = (),
     environment: dict[str, str] | None = None,
-    folder: Path | None = None,
+    folder: int | None = None,
     folder_write: bool = False,
     install: bool = False,
 ) -> Launch:
@@ -124,8 +143,14 @@ def prepare(
             "--ro-bind", str(Path(__file__).with_name("host.py")), "/run/host.py",
         ]  # fmt: skip
         found = runtime()
-        if found.node is not None:
-            box += ["--ro-bind", str(found.node), "/opt/node"]
+        if found.node is not None and argv[0] in ("/opt/node/bin/node", "/opt/node/bin/npm"):
+            box += ["--ro-bind", str(found.node), "/opt/node/bin/node"]
+            if install and argv[0] == "/opt/node/bin/npm":
+                npm = found.node.parent.parent / "lib/node_modules/npm"
+                if npm.is_symlink() or not (npm / "bin/npm-cli.js").is_file():
+                    raise ToolError("mcp_unavailable", "Install npm alongside Node.js")
+                box += ["--ro-bind", str(npm), "/opt/node/lib/node_modules/npm"]
+                box += ["--symlink", "../lib/node_modules/npm/bin/npm-cli.js", "/opt/node/bin/npm"]
         if install and found.uv is not None:
             box += ["--ro-bind", str(found.uv), "/opt/uv"]
         certificates = "/etc/ssl/certs/ca-certificates.crt"
@@ -135,7 +160,7 @@ def prepare(
             if Path(name).exists():
                 box += ["--ro-bind", name, name]
         if folder is not None:
-            box += ["--bind" if folder_write else "--ro-bind", str(folder), "/files"]
+            box += ["--bind-fd" if folder_write else "--ro-bind-fd", str(folder), "/files"]
         if hosts:
             limit = INSTALL_TUNNEL if install else guest.MAX_TUNNEL
             path = control / "egress.sock"

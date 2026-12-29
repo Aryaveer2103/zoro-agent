@@ -78,6 +78,17 @@
             <p class="mmeta" id="memory-scope"></p>
           </header>
           <p class="restart" id="memory-off" role="status" hidden></p>
+          <section id="lesson" hidden>
+            <p id="lesson-state">On a site's home page, show me a search or filter. Skip sign-in and shopping. I'll keep only the steps.</p>
+            <button class="icon-button" type="button" id="teach">Teach me</button>
+            <div id="lesson-review" hidden>
+              <label>Skill name <input id="lesson-name" maxlength="60"></label>
+              <ol id="lesson-steps"></ol>
+              <button class="link-button" type="button" id="lesson-trim">Remove last step</button>
+              <button class="icon-button" type="button" id="lesson-save">Review and save…</button>
+              <button class="link-button" type="button" id="lesson-dismiss">Discard</button>
+            </div>
+          </section>
           <div class="segmented" id="memory-tabs" role="group" aria-label="Memory sections"></div>
           <div id="memory-body" aria-live="polite"></div>
         </div>
@@ -99,7 +110,11 @@
           <p class="gate-line" id="card-gate-line" role="status"></p>
           <p class="gate-reason" id="card-gate-reason"></p>
         </div>
-        <dl class="facts" id="card-facts" aria-label="Exact facts"></dl>
+        <dl class="facts" id="card-action" aria-label="What will change"></dl>
+        <details id="card-technical">
+          <summary>Details</summary>
+          <dl class="facts" id="card-facts" aria-label="Exact facts"></dl>
+        </details>
         <pre class="details" id="card-details" tabindex="0" aria-label="Every single change" hidden></pre>
         <div class="decisions">
           <button id="deny" class="decision decision-stop" type="button">Not now</button>

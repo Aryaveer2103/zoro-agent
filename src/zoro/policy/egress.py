@@ -54,8 +54,7 @@ def carries_out(call: ToolCall, state: "AgentState", *, signed_in: bool = False)
 def private_read(state: "AgentState", *, signed_in: bool = False) -> bool:
     """Whether this task has seen anything but public pages and memory. Unknown tools count."""
     return any(
-        o.tool != MEMORY
-        and (not o.tool.startswith(_PUBLIC) or (signed_in and o.tool.startswith("browser.")))
+        o.tool != MEMORY and (signed_in or not o.tool.startswith(_PUBLIC))
         for o in state.observations
         if o.data is not None
     )

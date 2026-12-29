@@ -322,3 +322,16 @@ def test_the_hooks_the_core_calls_on_the_loop_return_at_once():
         hook()
         assert time.perf_counter() - started < 0.05
     h.settle(limit=10)
+
+
+def test_a_long_plain_spoken_reply_can_start_before_punctuation_and_keeps_every_word():
+    h = VoiceHarness(out=FakeOut(play_s=0.01))
+    prefix = "The nearest station is just across the street from here"
+    h.voice.on_writing(prefix)
+    wait(lambda: bool(h.tts.spoken))
+    assert h.tts.spoken[0] == "The nearest station is just across"
+    answer = prefix + " beside the large park."
+    h.voice.on_result("completed", answer)
+    wait(lambda: len(h.tts.spoken) >= 2)
+    assert " ".join(h.tts.spoken) == answer
+    h.close()

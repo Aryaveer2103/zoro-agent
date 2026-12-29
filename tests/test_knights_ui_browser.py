@@ -263,7 +263,9 @@ def test_the_approval_card_names_the_knight(page):
     assert page.locator("#card-knight").inner_text() == (
         "Knight “Ash” is asking, for its part of this task."
     )
-    assert "Ash (knight 1 of 2, worker)" in page.locator("#card-facts").inner_text()
+    # Who asks and why is in sight; only the code names are under Details.
+    assert "Ash (knight 1 of 2, worker)" in page.locator("#card-action").inner_text()
+    assert "browser.click" not in page.locator("#card").inner_text()
     set_view(page, base_view(approval={**approval, "call_id": "d" * 32, "knight": None}))
     page.wait_for_function("document.getElementById('card-knight').hidden")
 

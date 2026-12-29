@@ -36,6 +36,8 @@ class Program(Model):
     @field_validator("command")
     @classmethod
     def known(cls, command: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not arg.isprintable() for arg in command):
+            raise ValueError("program arguments must be printable on one line")
         script = Path(command[1])
         if command[0] not in RUNNERS:
             raise ValueError("a program starts with python3 or node")
@@ -83,7 +85,7 @@ class Plugin:
     def summary(self) -> list[str]:
         """What the person is told before anything is installed."""
         m = self.manifest
-        lines = [f"{m.name} {m.version} by {m.author} ({m.license})", m.description]
+        lines = [f"ID: {m.id}", f"{m.name} {m.version} by {m.author} ({m.license})", m.description]
         for skill in self.skills:
             lines.append(f"Skill: {skill.name}. {skill.description}".rstrip())
             lines += [f"  {step_line(i, s)}" for i, s in enumerate(skill.plan.steps, start=1)]
@@ -95,6 +97,8 @@ class Plugin:
                 lines.append(f"  asks for one folder you choose ({p.folder})")
             if p.secrets:
                 lines.append(f"  asks you for: {', '.join(p.secrets)}")
+        if any(not line.isprintable() for line in lines):
+            raise PluginError("The plugin contains text that cannot be displayed")
         return [*lines, f"{len(self.files)} files, SHA-256 {self.digest[:16]}"]
 
 
@@ -169,14 +173,17 @@ def read(root: Path) -> tuple[Plugin, dict[str, bytes]]:
 
 
 def server_of(manifest: Manifest, folder: str) -> McpServer:
-    from zoro.mcp.sandbox import HOME
+    from zoro.mcp.sandbox import HOME, runtime
 
     assert manifest.program is not None
     runner, script, *rest = manifest.program.command
+    executable = RUNNERS[runner]
+    if runner == "node" and runtime().node is None:
+        executable = "/usr/bin/node"
     return McpServer(
         name=manifest.id,
         source=f"plugin:{manifest.id}@{manifest.version}",
-        argv=(RUNNERS[runner], f"{HOME}/plugin/{script}", *rest),
+        argv=(executable, f"{HOME}/plugin/{script}", *rest),
         hosts=manifest.program.hosts,
         secrets=manifest.program.secrets,
         folder=folder,

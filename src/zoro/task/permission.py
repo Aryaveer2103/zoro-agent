@@ -24,7 +24,7 @@ class Mode(StrEnum):
 WORDS = {
     Mode.ASK: "Asks before every change",
     Mode.AUTOPILOT: "Changes files in your chosen folder without asking; you can rewind them",
-    Mode.FULL: "Also works in the isolated shell and fills in web forms without asking",
+    Mode.FULL: "Also works in the isolated shell. Web forms still ask.",
 }
 
 # New files and moves never replace anything, and an edit keeps the old bytes: rewind.py takes all
@@ -32,10 +32,8 @@ WORDS = {
 _REVERSIBLE = frozenset(
     {"workspace.create", "workspace.edit", "workspace.organise", "documents.create"}
 )
-# Inside Zoro's own sandbox (Phase 8), or on a page before anything is sent.
-_WIDER = frozenset(
-    {"execution.shell", "execution.python", "browser.type", "browser.select", "browser.screenshot"}
-)
+# Inside Zoro's own sandbox (Phase 8), or a page capture. Input and change handlers may send a form.
+_WIDER = frozenset({"execution.shell", "execution.python", "browser.screenshot"})
 
 
 class TaskPermission:

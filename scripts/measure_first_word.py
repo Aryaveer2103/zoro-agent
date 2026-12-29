@@ -13,6 +13,7 @@ import statistics
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from zoro.agent.runtime import RuntimeConfig
@@ -79,6 +80,21 @@ def spoken(tts, text):
     return np.interp(at, np.arange(len(pcm)), pcm).astype(np.int16).tobytes()
 
 
+def split_latency(released, recognized, started, text, speaking, played):
+    events = [released, recognized, started, text, speaking, played]
+    labels = [
+        "recognition ms",
+        "dispatch ms",
+        "first text ms",
+        "phrase wait ms",
+        "synthesis and playback ms",
+    ]
+    return {
+        name: round((b - a) * 1000) if a is not None and b is not None else None
+        for name, a, b in zip(labels, events[:-1], events[1:], strict=True)
+    }
+
+
 async def measure(args, stt, tts, folder):
     mic = Mic()
     voice = VoiceController(
@@ -91,10 +107,24 @@ async def measure(args, stt, tts, folder):
         settings=VoiceSettings(),
     )
     voice.ready(stt, tts)
+    first_audio = None
+    synthesize = tts.synthesize
+
+    def timed_speech(text):
+        nonlocal first_audio
+        if first_audio is None:
+            first_audio = time.perf_counter()
+        return synthesize(text)
+
+    tts.synthesize = timed_speech
     choice = ModelChoice.parse(args.model)
     rows = []
 
     async def provider(client):
+        if choice.adapter == "chatgpt":
+            from zoro.evals.chatgpt import signed_in_provider
+
+            return await signed_in_provider(client, choice.model, args.ledger, args.token_cap)
         hub = ModelHub(client, rate_limit_wait_s=30)
         await hub.initialize(choice)
         return hub
@@ -114,17 +144,30 @@ async def measure(args, stt, tts, folder):
             for start in range(0, len(sound), CHUNK_SAMPLES * 2):
                 mic.on_chunk(sound[start : start + CHUNK_SAMPLES * 2])
                 await asyncio.sleep(CHUNK_SAMPLES / 16000)
+            released = time.perf_counter()
             await asyncio.to_thread(voice.release)
             async with asyncio.timeout(60):
                 while voice.view()["final"] is None:  # noqa: ASYNC110 (as the window looks)
                     await asyncio.sleep(0.01)
             text = voice.view()["final"]["text"]
             state = AgentState(goal=text)
-            token = WRITING.set(voice.on_writing)
+            recognized = time.perf_counter()
+            initial = first_audio = None
+
+            def on_text(part):
+                nonlocal initial
+                if part and initial is None:
+                    initial = time.perf_counter()
+                voice.on_writing(part)
+
+            token = WRITING.set(on_text)
+            started = time.perf_counter()
             try:
                 await run_goal(session, state, nobody)
             finally:
                 WRITING.reset(token)
+            if initial is None and state.final_result:
+                initial = time.perf_counter()
             voice.on_result(state.status.value, state.final_result or "")
             for _ in range(200):
                 if len(voice.first_word_ms) > before:
@@ -133,7 +176,14 @@ async def measure(args, stt, tts, folder):
             word = voice.first_word_ms[-1] if len(voice.first_word_ms) > before else None
             rows.append(
                 {
-                    "heard": text,
+                    **split_latency(
+                        released,
+                        recognized,
+                        started,
+                        initial,
+                        first_audio,
+                        released + word / 1000 if word else None,
+                    ),
                     "status": state.status.value,
                     "failures": [f.code for f in state.failures],
                     "recognition ms": round(voice.final_ms[-1]),
@@ -153,7 +203,13 @@ def main():
     parser.add_argument("--runs", type=int, default=6)
     parser.add_argument("--pause", type=float, default=4, help="Seconds between questions")
     parser.add_argument("--cpu", action="store_true")
+    parser.add_argument("--ledger", type=Path)
+    parser.add_argument("--token-cap", type=int)
     args = parser.parse_args()
+    if args.model.startswith("chatgpt:") and (
+        not args.ledger or not args.token_cap or not 0 < args.token_cap <= 2500000
+    ):
+        parser.error("ChatGPT requires --ledger and --token-cap")
     root = models.model_root()
     folder = models.SMALL_EN_DIR if args.cpu else models.WHISPER_DIR
     stt = WhisperEngine(root / folder, "en", force_cpu=args.cpu)

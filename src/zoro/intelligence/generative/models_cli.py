@@ -92,11 +92,11 @@ async def _chatgpt(store: CredentialStore, sign_in: bool) -> int:
             return 0
         print("Your browser opens. Sign in there and allow Zoro to use your ChatGPT plan.")
         try:
-            account = await session.sign_in(lambda url: asyncio.to_thread(webbrowser.open, url))
+            await session.sign_in(lambda url: asyncio.to_thread(webbrowser.open, url))
         except SignInError as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        print(f"You're using your ChatGPT plan ({account.email or 'signed in'}).")
+        print("You are using your ChatGPT plan.")
         print(f"Manage usage: {MANAGE_USAGE}")
         return 0
 

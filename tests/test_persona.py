@@ -380,3 +380,31 @@ def test_register_refuses_persuasive_or_mismatched_templates():
         templates.register("x.two", {"n": int}, "move {count}", "{n} move", lambda p, v: {})
     with pytest.raises(ValueError):
         templates.register("browser.click", {}, "click", "click", lambda p, v: {})
+
+
+def test_a_move_card_uses_the_move_count_and_explains_undo():
+    row = next(item for item in samples() if item.call.name == "workspace.organise")
+    line = templates.card(
+        row, approval_view.build(row), companion(style="friendly", language="en")
+    ).line
+    assert line == "Move 2 files and create 1 folder. You can undo this."
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "label"),
+    [
+        ("browser.type", {"element_id": "s1e3", "text": INJECTION}, "Text"),
+        ("browser.select", {"element_id": "s1e4", "label": INJECTION}, "Choice"),
+    ],
+)
+def test_what_goes_into_a_page_is_its_own_fact_on_the_card(tool, arguments, label):
+    """The page folds "Arguments" away with the other technical facts. Nobody can approve text or
+    a choice that they do not see."""
+    target = ApprovalTarget(role="textbox", name="Message")
+    item = pending(tool, arguments, target=target)
+    card = templates.card(
+        item, approval_view.build(item), companion(style="friendly", language="en")
+    )
+    facts = {fact.label: fact.value for fact in card.facts}
+    assert json.loads(facts[label]) == INJECTION
+    assert "s1e" not in facts[label]

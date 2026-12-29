@@ -83,8 +83,8 @@ def test_a_detection_plays_a_tone_then_captures_until_one_second_of_silence():
     h.voice.set_wake(True)
     assert armed(h)
     h.mic.speak(seconds=0.08, level=WAKE_LEVEL)  # "Hello Zoro"
-    wait(lambda: h.view()["mic"] == "listening")
-    assert h.out.played and h.ui.calls[-1] == "show"  # The tone, and the window.
+    wait(lambda: h.view()["mic"] == "listening" and h.out.played)  # The tone,
+    assert h.ui.calls[-1] == "show"  # and the window.
     stt.silence = lambda pcm: None if len(pcm) < BYTES_PER_SECOND else 1.0
     h.mic.speak(seconds=1.5)
     wait(lambda: h.view()["final"] is not None)

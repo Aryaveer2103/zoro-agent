@@ -265,7 +265,7 @@ async def test_approval_shows_the_window_and_runs_once_on_the_exact_call_id(tmp_
     card = await h.pending()
     assert "show" in h.ui.calls
     assert card["tool"] == "write" and card["risk"] == "external_write"
-    assert card["consequence"] == "external write may change the page or remote data"
+    assert card["consequence"] == "it may change the page or send something to this website"
     assert card["fields"][0] == ["Target", "target unknown"]
     h.core.approve(card["call_id"])
     await h.finished()
@@ -685,3 +685,13 @@ def test_shell_default_timeout_is_300_s_and_the_cli_keeps_120_s(monkeypatch):
     parser = argparse.ArgumentParser()
     cli.add_run_options(parser)
     assert parser.parse_args([]).timeout == 120
+
+
+def test_repeated_limits_update_one_wait_and_keep_other_steps():
+    core = ShellCore(EventLog(), FakeUi())
+    core._step("wait", "Wait 20 seconds")
+    core._step("wait", "Wait 5 seconds")
+    assert [s["text"] for s in core._steps] == ["Wait 5 seconds"]
+    core._step("act", "Opened the page")
+    core._step("wait", "Wait 2 seconds")
+    assert [s["kind"] for s in core._steps] == ["wait", "act", "wait"]

@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import getpass
 import shutil
 import sys
 from pathlib import Path
@@ -151,7 +150,10 @@ async def remove(
     entry = next((p for p in present if p.id == plugin_id), None)
     if entry is None:
         raise PluginError(f"There is no plugin called {plugin_id}")
-    if entry.program and any(s.name == entry.id for s in await asyncio.to_thread(servers.load)):
+    if entry.program and any(
+        s.name == entry.id and s.source == f"plugin:{entry.id}@{entry.version}"
+        for s in await asyncio.to_thread(servers.load)
+    ):
         for name in await install.remove(servers, entry.id):
             await keys.remove(name)
     if memory is not None:
@@ -174,6 +176,8 @@ async def _main(args: argparse.Namespace) -> None:
         print("\n".join(plugin.summary()))
         if args.command == "check":
             return
+        if any(item.id == plugin.manifest.id for item in await asyncio.to_thread(plugins.load)):
+            raise StoreError("This plugin ID is already installed")
         answer = await asyncio.to_thread(input, "Install this plugin? Type yes: ")
         if answer.strip().casefold() != "yes":
             print("Nothing was installed")
@@ -188,12 +192,7 @@ async def _main(args: argparse.Namespace) -> None:
             print(f"{entry.name} is removed")
             return
         names = plugin.manifest.program.secrets if plugin.manifest.program is not None else ()
-        given = []
-        try:
-            for name in names:
-                value = await asyncio.to_thread(getpass.getpass, f"{name} (not shown): ")
-                await keys.set(f"mcp.{plugin.manifest.id}.{name}", value)
-                given.append(name)
+        async with install.new_credentials(servers, keys, plugin.manifest.id, names):
             entry = await add(
                 plugin,
                 files,
@@ -203,10 +202,6 @@ async def _main(args: argparse.Namespace) -> None:
                 memory=memory,
                 folder=args.folder,
             )
-        except BaseException:
-            for name in given:
-                await keys.remove(f"mcp.{plugin.manifest.id}.{name}")
-            raise
         print(f"{entry.name} is installed. Every action of its program asks you first.")
     finally:
         if memory is not None:
@@ -230,5 +225,6 @@ def main(argv: list[str]) -> None:
         print("zoro plugin: the plugin cannot be used", file=sys.stderr)
         raise SystemExit(1) from None
     except (PluginError, StoreError, ToolError, MemoryRefused, CredentialError) as exc:
-        print(f"zoro plugin: {exc}", file=sys.stderr)
+        reason = "".join(c if c.isprintable() else ascii(c) for c in str(exc))
+        print(f"zoro plugin: {reason}", file=sys.stderr)
         raise SystemExit(1) from None

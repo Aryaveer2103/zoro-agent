@@ -5,6 +5,7 @@ import base64
 import codecs
 import copy
 import difflib
+import json
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 from zoro.contracts import Model
 from zoro.platform import local_data
 from zoro.product import DATA_FOLDER
-from zoro.tools.base import ApprovalDisplay, ToolError, whole
+from zoro.tools.base import ApprovalDisplay, ToolError, display_lines, whole
 from zoro.tools.workspace import backend, mutation_io, windows
 from zoro.tools.workspace.contracts import MAX_FILE_BYTES
 from zoro.tools.workspace.journal import DEFAULT_HISTORY, Journal, Record, history_text
@@ -187,6 +188,8 @@ class _State:
 
 
 def _marked(sign: str, text: str) -> str:
+    if text.endswith(("\n", "\r")) or any(not ch.isprintable() and ch != "\n" for ch in text):
+        return sign + json.dumps(text, ensure_ascii=True)
     return "\n".join(sign + line for line in text.splitlines() or [""])
 
 
@@ -272,8 +275,8 @@ class WorkspaceMutations:
             raise ToolError("workspace_limit", "Edited result exceeds 1 MiB")
         diff = list(
             difflib.unified_diff(
-                text.splitlines(),
-                after.splitlines(),
+                display_lines(text),
+                display_lines(after),
                 fromfile=args.path,
                 tofile=args.path,
                 lineterm="",

@@ -35,14 +35,15 @@ CARD = {
     ],
     "arming_ms": 600,
     "title": "Before I do this",
-    "line": "I'd like to move 34 files and make 3 new folders in Downloads.",
+    "line": "Move 34 files and create 3 folders. You can undo this.",
     "go": "Go ahead",
     "stop": "Not now",
     "voice_note": "",
     "facts": [
         ["Tool", "workspace.organise"],
+        ["Folder", "Downloads"],
         ["Plan", "34 moves; 3 new folders"],
-        ["What happens", "Moves the full plan without overwriting. You can undo it."],
+        ["What happens", "Existing files stay in place."],
     ],
 }
 TASK = {

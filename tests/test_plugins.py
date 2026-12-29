@@ -146,3 +146,37 @@ async def test_the_example_runs_in_its_sandbox_asks_first_and_is_removed(tmp_pat
         assert not (data / "mcp" / "word_count").exists()
     finally:
         await memory.close()
+
+
+@pytest.mark.parametrize("bad", ["\x1b[2J", "line\nextra", "x\u202ey"])
+def test_program_arguments_cannot_change_the_terminal_preview(copy, bad):
+    change(copy, program={"command": ["python3", "server.py", bad]})
+    with pytest.raises(PluginError):
+        package.read(copy)
+
+
+def test_preview_names_the_exact_plugin_id():
+    plugin, _ = package.read(EXAMPLE)
+    assert f"ID: {plugin.manifest.id}" in plugin.summary()
+
+
+async def test_removing_plugin_preserves_a_server_reusing_its_name(tmp_path):
+    from zoro.mcp.store import McpServer
+    from zoro.plugins.cli import Installed
+
+    store = PluginStore(tmp_path / "plugins.json")
+    servers = McpStore(tmp_path / "mcp.json")
+    store.save([Installed(id="demo", name="Demo", version="1.0.0", digest="a" * 64, program=True)])
+    replacement = McpServer(name="demo", source="program", argv=("/usr/bin/true",))
+    servers.save([replacement])
+    await remove("demo", plugins=store, servers=servers, keys=Keys(), memory=None)
+    assert servers.load() == [replacement]
+
+
+def test_system_node_does_not_depend_on_a_user_runtime(copy, monkeypatch):
+    from zoro.mcp import sandbox
+
+    monkeypatch.setattr(sandbox, "runtime", lambda: sandbox.Runtime())
+    change(copy, program={"command": ["node", "server.py"]})
+    plugin, _ = package.read(copy)
+    assert package.server_of(plugin.manifest, "").argv[0] == "/usr/bin/node"

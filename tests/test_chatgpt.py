@@ -414,3 +414,323 @@ async def test_the_picker_lists_the_plans_models_and_a_sign_out_stops_them(setup
     with pytest.raises(ProviderError, match="removed"):
         await hub.generate(REQUEST)
     assert not any(c["id"].startswith("chatgpt:") for c in hub.view()["choices"])
+
+
+async def test_eval_stops_before_another_request_when_usage_is_unknown_or_cap_reached(
+    setup, tmp_path
+):
+    from zoro.evals.chatgpt import MeteredChatGPT
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    ledger = tmp_path / "usage.json"
+    server.stream = sse(DONE)
+    model = MeteredChatGPT(session, model="fixture", ledger=ledger, limit=10)
+    await model.generate(REQUEST)
+    assert json.loads(ledger.read_text()) == {"used": 10, "pending": False}
+    restarted = MeteredChatGPT(session, model="fixture", ledger=ledger, limit=10)
+    with pytest.raises(ProviderError, match="budget"):
+        await restarted.generate(REQUEST)
+    assert len(server.requests) == 1
+
+
+async def test_eval_interruption_freezes_the_allowance(setup, tmp_path):
+    from zoro.evals.chatgpt import MeteredChatGPT
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    server.stream = sse({"type": "response.created"})
+    ledger = tmp_path / "usage.json"
+    model = MeteredChatGPT(session, model="fixture", ledger=ledger, limit=500)
+    with pytest.raises(ProviderError, match="interrupted"):
+        await model.generate(REQUEST)
+    assert json.loads(ledger.read_text())["pending"]
+    with pytest.raises(ProviderError, match="budget"):
+        await model.generate(REQUEST)
+
+
+async def test_eval_model_discovery_uses_only_the_stored_session(setup, tmp_path, monkeypatch):
+    from zoro.evals import chatgpt
+
+    server, vault, session = setup
+    await session.sign_in(server.browser)
+    monkeypatch.setattr(chatgpt, "CredentialStore", lambda: CredentialStore(backend=vault))
+    monkeypatch.setattr(
+        chatgpt, "EvalSession", lambda client, store: ChatGPT(client, store, now=lambda: server.now)
+    )
+    with pytest.raises(ProviderError, match="listed"):
+        await chatgpt.signed_in_provider(session.client, "hidden-one", tmp_path / "usage.json", 100)
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high"])
+async def test_effort_is_sent_only_when_the_model_advertises_it(setup, effort):
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    server.stream = sse(DONE)
+    provider = ChatGPTProvider(session, model="fixture", effort=effort)
+    await provider.generate(REQUEST)
+    assert json.loads(server.requests[-1].content)["reasoning"] == {"effort": effort}
+
+
+async def test_picker_drops_models_no_longer_listed_and_offers_supported_effort(
+    setup, tmp_path, monkeypatch
+):
+    server, _, session = setup
+    hub = ModelHub(session.client, store=session.store, verified_path=tmp_path / "verified.json")
+    await hub.initialize(None)
+    await hub.chatgpt_sign_in(server.browser)
+    real_handle = server.handle
+    rows = [
+        {
+            "slug": "first",
+            "visibility": "list",
+            "supported_reasoning_levels": [{"effort": k} for k in ("low", "medium", "high")],
+        }
+    ]
+
+    def handle(request):
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"models": rows})
+        return real_handle(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        hub.chatgpt.client = client
+        await hub.discover()
+        await hub.switch("chatgpt:first")
+        server.stream = sse(DONE)
+        await hub.generate(REQUEST)
+        assert json.loads(server.requests[-1].content)["reasoning"]["effort"] == "medium"
+        assert hub.view()["effort"] == "Balanced"
+        await hub.switch("chatgpt:first", effort="Deep")
+        server.stream = sse(DONE)
+        await hub.generate(REQUEST)
+        assert json.loads(server.requests[-1].content)["reasoning"]["effort"] == "high"
+        rows[:] = [{"slug": "second", "visibility": "list"}]
+        await hub.discover()
+        assert [c["id"] for c in hub.view()["choices"] if c["id"].startswith("chatgpt:")] == [
+            "chatgpt:second"
+        ]
+        assert hub.view()["selected"] is None and hub.view()["effort"] is None
+        with pytest.raises(ProviderError, match="Choose a model"):
+            await hub.generate(REQUEST)
+        with pytest.raises(ValueError):
+            await hub.switch("chatgpt:second", effort="Fast")
+
+
+async def test_refusal_does_not_repeat_account_shaped_error_codes(setup):
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    server.stream = httpx.Response(
+        403, json={"error": {"code": "acct_123456789", "message": "fixture@example.test"}}
+    )
+    with pytest.raises(ProviderError) as failure:
+        await ChatGPTProvider(session, model="fixture").generate(REQUEST)
+    assert "acct_123456789" not in str(failure.value)
+    assert "fixture@example.test" not in str(failure.value)
+    assert failure.value.__context__ is None
+
+
+async def test_cancelling_inside_a_buffered_stream_prevents_all_later_text(setup):
+    from zoro.intelligence.generative.writing import WRITING
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    seen = []
+
+    def stop(text):
+        seen.append(len(text))
+        asyncio.current_task().cancel()
+
+    server.stream = sse(
+        {"type": "response.output_item.added", "item": {"name": "finish"}},
+        {"type": "response.function_call_arguments.delta", "delta": '{"result":"hello'},
+        {"type": "response.function_call_arguments.delta", "delta": " world"},
+        DONE,
+    )
+    handle = WRITING.set(stop)
+    try:
+        task = asyncio.create_task(ChatGPTProvider(session, model="fixture").generate(REQUEST))
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert seen == [5]
+    finally:
+        WRITING.reset(handle)
+
+
+async def test_eval_session_survives_restart_and_never_deletes_a_failed_renewal(setup):
+    from zoro.evals.chatgpt import EvalSession
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    restarted = EvalSession(session.client, session.store, now=lambda: server.now)
+    server.now += 3601
+    assert await restarted.models()
+    assert server.serial == 2
+    server.now += 3601
+    server.refresh_error = "invalid_grant"
+    with pytest.raises(ProviderError, match="sign-in"):
+        await restarted.models()
+    assert await session.signed_in()
+
+
+async def test_simulated_limit_passes_the_request_only_to_the_chosen_list(setup):
+    from zoro.task.relay import RelayProvider
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    server.stream = httpx.Response(429, json={"error": LIMIT})
+    built = []
+    notices = []
+
+    async def build(name):
+        built.append(name)
+        server.stream = sse(DONE)
+        return ChatGPTProvider(session, model=name)
+
+    first = ChatGPTProvider(session, model="first")
+    relay = RelayProvider(first, "first", ["chosen"], build, notices.append)
+    assert (await relay.generate(REQUEST)).usage.model == "chosen"
+    assert built == ["chosen"] and "Usage limit" in notices[0].why
+    assert len(server.requests) == 2
+
+
+async def test_a_failed_signed_in_run_keeps_no_http_body_or_identity_in_its_trace(setup, caplog):
+    from zoro.evals.profile import MeasuredProvider, Trace
+    from zoro.intelligence.generative.base import ProviderError
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    server.stream = httpx.Response(
+        400,
+        json={"error": {"code": "account_fixture_0123", "message": "fixture@example.test"}},
+    )
+    trace = Trace(max_steps=2, task_start=time.monotonic())
+    trace.begin_runtime()
+    try:
+        provider = MeasuredProvider(ChatGPTProvider(session, model="fixture"), trace)
+        with pytest.raises(ProviderError) as caught:
+            await provider.generate(REQUEST)
+    finally:
+        trace.end_runtime()
+    assert trace.steps[0].provider_http_error is None
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    shown = str(caught.value) + repr(trace.steps) + caplog.text
+    assert all(
+        word not in shown
+        for word in (
+            "account_fixture_0123",
+            "fixture@example.test",
+            "access-1-",
+            "refresh-1",
+            "user-1",
+        )
+    )
+
+
+async def test_cli_success_does_not_print_the_sign_in_identity(monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from zoro.intelligence.generative import models_cli
+
+    async def fake_sign_in(self, open_browser):
+        return SimpleNamespace(email="demo@example.test", subject="fixture-subject")
+
+    monkeypatch.setattr(ChatGPT, "sign_in", fake_sign_in)
+    assert await models_cli._chatgpt(CredentialStore(backend=Vault()), True) == 0
+    out = capsys.readouterr()
+    assert "ChatGPT plan" in out.out
+    assert "demo@example.test" not in out.out + out.err
+    assert "fixture-subject" not in out.out + out.err
+
+
+async def test_a_refusal_after_the_stream_started_is_explained_without_saying_http_200(setup):
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    server.stream = sse({"type": "response.failed", "response": {"error": {"code": "fixture"}}})
+    with pytest.raises(ProviderError, match="another model") as caught:
+        await ChatGPTProvider(session, model="fixture").generate(REQUEST)
+    assert "200" not in str(caught.value)
+    assert not caught.value.limit
+    assert len(server.requests) == 1
+
+
+async def test_restart_does_not_select_a_model_that_the_plan_no_longer_lists(setup, tmp_path):
+    from zoro.intelligence.generative.registry import ModelChoice
+    from zoro.shell.app import start_hub
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    hub = ModelHub(session.client, store=session.store, verified_path=tmp_path / "verified.json")
+    choice = ModelChoice.parse("chatgpt:hidden-one")
+    reason = await start_hub(hub, choice)
+    assert reason and "model" in reason
+    assert hub.view()["selected"] is None
+    assert not hub.available(choice.id)
+    assert not any(r.url.path.endswith("/responses") for r in server.requests)
+
+
+async def test_a_start_without_a_connection_keeps_the_chosen_model(setup, tmp_path):
+    from zoro.intelligence.generative.registry import ModelChoice
+    from zoro.shell.app import start_hub
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    online = []
+
+    def handle(request):
+        if not online:
+            raise httpx.ConnectError("no network")
+        if request.url.path.endswith("/models"):
+            levels = [{"effort": k} for k in ("low", "medium", "high")]
+            row = {"slug": "mine", "visibility": "list", "supported_reasoning_levels": levels}
+            return httpx.Response(200, json={"models": [row]})
+        return server.handle(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        hub = ModelHub(client, store=session.store, verified_path=tmp_path / "verified.json")
+        hub.chatgpt = ChatGPT(client, session.store, now=lambda: server.now)
+        assert await start_hub(hub, ModelChoice.parse("chatgpt:mine")) is None
+        assert hub.view()["selected"] == "chatgpt:mine"
+        with pytest.raises(ProviderError):
+            await hub.generate(REQUEST)
+        online.append(True)
+        await hub.discover()
+        assert hub.view()["selected"] == "chatgpt:mine" and hub.view()["effort"] == "Balanced"
+        server.stream = sse(DONE)
+        assert (await hub.generate(REQUEST)).data["kind"] == "tool"
+
+
+async def test_a_start_after_a_sign_out_asks_for_a_model(setup, tmp_path):
+    from zoro.intelligence.generative.registry import ModelChoice
+    from zoro.shell.app import start_hub
+
+    _, _, session = setup
+    hub = ModelHub(session.client, store=session.store, verified_path=tmp_path / "verified.json")
+    assert await start_hub(hub, ModelChoice.parse("chatgpt:mine"))
+    assert hub.view()["selected"] is None
+
+
+@pytest.mark.parametrize("shape", ["nested", "flat"])
+async def test_a_limit_told_after_the_stream_opened_is_named_and_can_be_relayed(setup, shape):
+    """Seen live on 2026-12-29: HTTP 200, then an `error` event with the error one level down. It
+    was shown as "stopped without an answer", and the relay did not know that it was a limit."""
+    from zoro.task.relay import RelayProvider
+
+    server, _, session = setup
+    await session.sign_in(server.browser)
+    limit = {"type": "error", "error": LIMIT} if shape == "nested" else {**LIMIT, "type": "error"}
+    server.stream = sse(limit)
+    with pytest.raises(ProviderError, match="Usage limit reached") as caught:
+        await ChatGPTProvider(session, model="first").generate(REQUEST)
+    assert caught.value.code == "provider_rate_limited"
+
+    async def build(name):
+        server.stream = sse(DONE)
+        return ChatGPTProvider(session, model=name)
+
+    server.stream = sse(limit)
+    notices = []
+    first = ChatGPTProvider(session, model="first")
+    relay = RelayProvider(first, "first", ["chosen"], build, notices.append)
+    assert (await relay.generate(REQUEST)).usage.model == "chosen"
+    assert len(notices) == 1

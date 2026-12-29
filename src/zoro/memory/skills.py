@@ -219,7 +219,7 @@ class SkillDraft:
     name: str
     description: str
     plan: SkillPlan
-    source_run_id: str
+    source_run_id: str | None
     tools: tuple[str, ...]
     summary: tuple[str, ...]
 

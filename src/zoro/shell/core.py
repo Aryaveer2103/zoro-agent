@@ -144,6 +144,8 @@ class ShellCore:
         self._clock = clock
         self._loop_thread: int | None = None
         self._session: Session | None = None
+        self._lesson: Any = None
+        self._changing_lesson = False
         self._quit: asyncio.Event | None = None
         self._quitting = False
         self._task: asyncio.Task[None] | None = None
@@ -264,6 +266,8 @@ class ShellCore:
             return self._refuse("Model switch in progress; wait before starting a task")
         if self._task is not None:
             return self._refuse("A task is running; wait for it or cancel it first")
+        if self._lesson or self._changing_lesson:
+            return self._refuse("Finish teaching before starting a task")
         if self.memory.switching:
             return self._refuse("Switching project; try again in a moment")
         target = self.memory.status_target(command)
@@ -402,6 +406,8 @@ class ShellCore:
             raise MemoryRefused("Model switch in progress; wait before starting a task")
         if self._task is not None:
             raise MemoryRefused("A task is running; wait for it or cancel it first")
+        if self._lesson or self._changing_lesson:
+            raise MemoryRefused("Finish teaching first")
         if self.memory.switching:
             raise MemoryRefused("Switching project; try again in a moment")
         provider = SkillReplayProvider(ready, [spec.name for spec in session.registry.specs()])
@@ -442,6 +448,8 @@ class ShellCore:
             and not self._quit.is_set()
             and not self._quitting
             and self._task is None
+            and self._lesson is None
+            and not self._changing_lesson
             and self._pending is None
             and self._switching is None
             and not self._rewinding
@@ -680,7 +688,11 @@ class ShellCore:
     async def _switch_model(self, choice: str) -> None:
         started = time.perf_counter()
         try:
-            await self._model_hub.switch(choice)
+            choice, _, effort = choice.partition("#")
+            if effort:
+                await self._model_hub.switch(choice, effort=effort)
+            else:
+                await self._model_hub.switch(choice)
             self._log.add(
                 "model", f"Model selected ({(time.perf_counter() - started) * 1000:.1f} ms)"
             )
@@ -785,7 +797,48 @@ class ShellCore:
     # approve, deny, take over, resume or quit. A yes to a memory card arrives only here.
 
     async def memory_request(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
-        return await self.memory.request(action, params)
+        if (self._lesson or self._changing_lesson) and action != "skill.finish":
+            return {"ok": False, "error": "Finish teaching first"}
+        if action not in ("skill.teach", "skill.finish"):
+            return await self.memory.request(action, params)
+        from playwright.async_api import Error
+
+        from zoro.tools.base import ToolError
+
+        session = self._session
+        if (
+            params
+            or self._changing_lesson
+            or session is None
+            or self.running
+            or self.memory.service is None
+            or (action == "skill.teach" and not self.idle())
+            or self.memory.switching
+            or self.memory.view()["decision"] is not None
+            or getattr(session, "signed_in", False)
+        ):
+            return {"ok": False, "error": "Use a temporary browser between tasks with memory on."}
+        self._changing_lesson = True
+        try:
+            if action == "skill.teach" and self._lesson is None:
+                self.memory.clear_offer()
+                self._lesson = await session.browser.begin_lesson()
+                self._publish()
+                return {"ok": True}
+            if action == "skill.finish" and self._lesson is not None:
+                demo, self._lesson = self._lesson, None
+                draft = await demo.finish()
+                self.memory.offer_lesson(draft)
+                return {"ok": True, "data": {"name": draft.name, "steps": list(draft.summary)}}
+        except (Error, MemoryRefused, ToolError, AttributeError):
+            pass
+        finally:
+            self._changing_lesson = False
+            self._publish()
+        return {
+            "ok": False,
+            "error": "I couldn't learn that. Try one simple search page.",
+        }
 
     def memory_decide(self, decision_id: str, yes: bool) -> None:
         self.memory.decide(decision_id, yes)
@@ -1543,6 +1596,8 @@ class ShellCore:
         task.add_done_callback(self._workers.discard)
 
     def _step(self, kind: str, text: str) -> None:
+        if kind == "wait" and self._steps and self._steps[-1]["kind"] == "wait":
+            self._steps.pop()
         self._steps.append({"kind": kind, "text": clean(text)[:200]})
 
     def _toast_add(self, text: str) -> None:
@@ -1661,6 +1716,7 @@ class ShellCore:
                 "writing": self._writing,
                 "goal": state.goal if state is not None else self._knight_goal,
                 "approval": card,
+                "teaching": self._lesson is not None,
                 "take_over": self._take_over,
                 "take_over_text": take_over_text,
                 "result": dict(self._result) if self._result is not None else None,

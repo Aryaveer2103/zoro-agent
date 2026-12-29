@@ -35,6 +35,18 @@ MAX_DETAILS = 20_000
 _PART = 160  # With every character escaped this still fits one detail.
 
 
+def display_lines(text: str) -> list[str]:
+    """One visible row per physical line. Preserve non-LF endings and missing final newlines."""
+    lines = []
+    for raw in text.splitlines(keepends=True):
+        body = raw.removesuffix("\n")
+        line = "".join(c if c.isprintable() and c != "\\" else ascii(c)[1:-1] for c in body)
+        if raw == body and body.isprintable():
+            line += " [no final newline]"
+        lines.append(line)
+    return lines
+
+
 def whole(text: str) -> tuple[str, ...]:
     """All of a text for an approval card, long lines in parts marked with "… " (D170). A text that
     cannot be shown whole is refused: nobody can approve what they cannot see."""

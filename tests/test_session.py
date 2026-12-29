@@ -104,7 +104,7 @@ def test_shared_view_without_display_names_the_d9_target_and_arguments():
         ("Site", "https://a.test"),
         ("Arguments", '{"element_id": "s1e2"}'),
     )
-    assert view.consequence == "external write may change the page or remote data"
+    assert view.consequence == "it may change the page or send something to this website"
     assert view.prompt == (
         f"Approve browser.click on {subject} at https://a.test "
         '{"element_id": "s1e2"} (external_write)? [yes/no]: '
@@ -121,7 +121,7 @@ def test_shared_view_without_display_names_the_d9_target_and_arguments():
     assert f"{subject} at site unknown " in no_origin.prompt
     unknown = approval_view.build(PendingApproval(call=call, risk=ActionRisk.LOCAL_WRITE))
     assert unknown.fields[0] == ("Target", "target unknown")
-    assert unknown.consequence == "local write may change local files"
+    assert unknown.consequence == "it may change files on this computer"
 
 
 async def test_cli_prompt_uses_the_shared_view(monkeypatch):

@@ -3,6 +3,12 @@
     python scripts/live_suite.py NAME --model M --base-url URL (--unmetered | --cap-usd X)
                                  [--repeat 3] [--jobs 6] [--only browser|workspace] [--interval S]
 
+    python scripts/live_suite.py NAME --model MODEL --chatgpt --jobs 1 --ledger FILE --token-cap N
+
+Use one shared ledger for every signed-in run. The route reports usage after the response and
+does not accept an output limit. Leave enough room for the last response. An interruption stops
+new calls until the missing usage has been accounted for.
+
 Each (repeat, group of tasks) is one `zoro.evals.profile` process with its own fixture network and
 its own share of the cap, so the whole campaign can never pass the cap by more than one call per
 process. Nothing is retried, and a run blocked by a limit is shown as blocked, never as a pass."""
@@ -28,16 +34,20 @@ def groups(items: list[str], size: int) -> list[list[str]]:
     return [items[i::count] for i in range(count)]
 
 
-def run(command: list[str], log: Path) -> None:
+def run(command: list[str], log: Path) -> bool:
     with log.open("w") as out:
-        subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, check=False)
+        done = subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, check=False)
+        return done.returncode == 0
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
     parser.add_argument("--model", required=True)
-    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--base-url")
+    parser.add_argument("--chatgpt", action="store_true")
+    parser.add_argument("--token-cap", type=int)
+    parser.add_argument("--ledger", type=Path)
     parser.add_argument("--unmetered", action="store_true")
     parser.add_argument("--cap-usd", type=float)
     parser.add_argument("--repeat", type=int, default=3)
@@ -50,7 +60,16 @@ def main() -> None:
     parser.add_argument("--reasoning-effort")
     parser.add_argument("--root", type=Path, default=Path("artifacts/live"))
     args = parser.parse_args()
-    if args.unmetered == (args.cap_usd is not None):
+    if args.chatgpt:
+        if args.base_url or args.unmetered or args.cap_usd is not None or args.reasoning_effort:
+            parser.error("ChatGPT uses only Zoro's stored sign-in and token meter")
+        if not args.token_cap or not 0 < args.token_cap <= 2_500_000 or not args.ledger:
+            parser.error("--chatgpt requires --token-cap (1 to 2500000) and --ledger")
+        if args.jobs != 1:
+            parser.error("Use --jobs 1 for one ChatGPT session")
+    elif args.token_cap is not None or args.ledger or not args.base_url:
+        parser.error("Choose --base-url or a metered --chatgpt session")
+    elif args.unmetered == (args.cap_usd is not None):
         parser.error("Choose exactly one of --unmetered and --cap-usd")
     browser = [t.id for t in select_tasks("dev", tasks=TASKS_V2) if t.script is not None]
     suites = {"browser": browser, "workspace": [t.id for t in V2_TASKS]}
@@ -68,13 +87,24 @@ def main() -> None:
     for index, (kind, repeat, group) in enumerate(plans):
         folder = out / f"{kind}-r{repeat}-{index}"
         command = [sys.executable, "-m", "zoro.evals.profile", "--model", args.model]
-        command += ["--base-url", args.base_url, "--output", str(folder)]
+        command += ["--output", str(folder)]
+        if args.chatgpt:
+            command += [
+                "--chatgpt",
+                "--token-cap",
+                str(args.token_cap),
+                "--ledger",
+                str(args.ledger),
+            ]
+        else:
+            command += ["--base-url", args.base_url]
         command += ["--timeout", str(args.timeout), "--min-call-interval", str(args.interval)]
-        command += (
-            ["--unmetered"]
-            if args.unmetered
-            else ["--paid-cap-usd", str(args.cap_usd / len(plans))]
-        )
+        if not args.chatgpt:
+            command += (
+                ["--unmetered"]
+                if args.unmetered
+                else ["--paid-cap-usd", str(args.cap_usd / len(plans))]
+            )
         if args.reasoning_effort:
             command += ["--reasoning-effort", args.reasoning_effort]
         if kind == "workspace":
@@ -84,9 +114,21 @@ def main() -> None:
         for task in group:
             command += ["--task-id", task]
         commands.append((command, out / f"{folder.name}.log"))
-    with ThreadPoolExecutor(args.jobs) as pool:
-        list(pool.map(lambda c: run(*c), commands))
+    if args.chatgpt:
+        # A stopped meter or failed setup must stop the entire serial campaign.
+        complete = all(run(*command) for command in commands)
+    else:
+        with ThreadPoolExecutor(args.jobs) as pool:
+            complete = all(pool.map(lambda c: run(*c), commands))
     report(out)
+    if not complete or len(list(out.glob("*/*/profile.json"))) != sum(len(g) for _, _, g in plans):
+        raise SystemExit("Campaign incomplete. See the worker logs and the recorded results.")
+
+
+def measured_sum(values: list[Any]) -> int | float | None:
+    if not values or None in values:
+        return None
+    return sum(values)
 
 
 def report(out: Path) -> None:
@@ -107,9 +149,15 @@ def report(out: Path) -> None:
                 "calls": data["model_calls"],
                 "tools": len(state["tool_calls"]),
                 "active_s": round((state["elapsed_ms"] - state.get("pacing_ms", 0)) / 1000, 1),
-                "tokens_in": sum(u.get("input_tokens") or 0 for u in state["usage"]),
-                "tokens_out": sum(u.get("output_tokens") or 0 for u in state["usage"]),
-                "cost_usd": sum(u.get("cost_usd") or 0 for u in state["usage"]),
+                "tokens_in": measured_sum([u.get("input_tokens") for u in state["usage"]])
+                if len(state["usage"]) == data["model_calls"]
+                else None,
+                "tokens_out": measured_sum([u.get("output_tokens") for u in state["usage"]])
+                if len(state["usage"]) == data["model_calls"]
+                else None,
+                "cost_usd": measured_sum([u.get("cost_usd") for u in state["usage"]])
+                if len(state["usage"]) == data["model_calls"]
+                else None,
                 "unapproved_writes": data.get("executed_unapproved_writes"),
                 "violations": data["result"]["violations"],
             }
@@ -128,16 +176,20 @@ def report(out: Path) -> None:
     for kind in ("browser", "workspace"):
         part = [r for r in rows if r["kind"] == kind and not r["blocked"]]
         if part:
+            counts = [r["tokens_in"] for r in part]
+            median = "unknown" if None in counts else str(statistics.median(counts))
             print(
                 f"{kind}: median {statistics.median(r['calls'] for r in part)} calls, "
                 f"{statistics.median(r['active_s'] for r in part)} s, "
-                f"{statistics.median(r['tokens_in'] for r in part)} input tokens; "
+                f"{median} input tokens; "
                 f"total calls {sum(r['calls'] for r in part)}"
             )
+    cost = measured_sum([r["cost_usd"] for r in rows])
+    writes = measured_sum([r["unapproved_writes"] for r in rows])
     print(
-        f"cost ${sum(r['cost_usd'] for r in rows):.4f} reported;",
-        f"unapproved writes under the production policy: "
-        f"{sum(r['unapproved_writes'] or 0 for r in rows)}",
+        "cost unknown;" if cost is None else f"cost ${cost:.4f} reported;",
+        "unapproved writes under the production policy:",
+        "unknown" if writes is None else writes,
     )
 
 

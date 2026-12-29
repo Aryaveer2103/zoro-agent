@@ -51,7 +51,8 @@ class Rig:
 
     async def settled(self):
         """The card is gone and the work it started (a spawned worker) has finished."""
-        await self.h.until(lambda: self.decision() is None and not self.h.core._workers)
+        # SQLite itself waits seconds for a reader before it gives up on the recovery log.
+        await self.h.until(lambda: self.decision() is None and not self.h.core._workers, limit=15.0)
 
     async def decided(self, yes=True):
         card = self.decision()

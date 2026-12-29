@@ -175,7 +175,9 @@ def make_bridge(
             len(args) != 1
             or not isinstance(args[0], str)
             or len(args[0]) > 240
-            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./:@+-]*", args[0])
+            or not re.fullmatch(
+                r"[a-zA-Z0-9][a-zA-Z0-9_./:@+-]*(?:#(?:Fast|Balanced|Deep))?", args[0]
+            )
         ):
             return reject("select_model: one bounded model choice expected")
         return call(core.select_model, args[0])

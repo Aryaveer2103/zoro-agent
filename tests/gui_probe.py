@@ -81,7 +81,7 @@ def card(call_id):
             "tool": "browser.click",
             "risk": "external_write",
             "fields": [["Target", 'button "<b>Pay</b>" (element s1e1)'], ["Arguments", "{}"]],
-            "consequence": "external write may change the page or remote data",
+            "consequence": "it may change the page or send something to this website",
             "arming_ms": 600,
         },
         "take_over": "none",

@@ -14,6 +14,7 @@ Templates are neutral about the decision: they say what will happen; they never 
 discourage. FORBIDDEN lists phrases that must never appear (tested over every template).
 """
 
+import json
 import re
 import unicodedata
 from collections.abc import Callable
@@ -437,6 +438,22 @@ def facts(pending: PendingApproval, view: ApprovalView) -> dict[str, Any]:
     return entry.extract(pending, view)
 
 
+# The values a call without a prepared display would send, by the words a person uses for them.
+_VALUES = {"text": "Text", "label": "Choice"}
+
+
+def _values(pending: PendingApproval) -> tuple[Fact, ...]:
+    """Everything the model chose for this call, each on its own line. The raw arguments stay in
+    the facts too, but the page folds those away: what will be typed or chosen must be in sight."""
+    if pending.display is not None:
+        return ()  # Its fields and details already show the whole action.
+    return tuple(
+        Fact(_VALUES.get(name, name.capitalize()), json.dumps(value, ensure_ascii=False))
+        for name, value in pending.call.arguments.items()
+        if name != "element_id"  # The target says which one.
+    )
+
+
 def card(pending: PendingApproval, view: ApprovalView, companion: Companion) -> Card:
     """The card for one exact pending call; raises MissingTemplate if none is registered."""
     action = pending.call.name
@@ -444,10 +461,18 @@ def card(pending: PendingApproval, view: ApprovalView, companion: Companion) -> 
     if entry is None or view.call_id != pending.call.id or view.tool != action:
         raise MissingTemplate(action)
     key = (companion.style, companion.language)
-    line = render_line(action, companion.style, companion.language, entry.extract(pending, view))
+    values = entry.extract(pending, view)
+    line = render_line(action, companion.style, companion.language, values)
+    if action == "workspace.organise" and companion.language == "en":
+        count, folders = values["moves"], values["folders"]
+        line = f"Move {count} file" + ("" if count == 1 else "s")
+        if folders:
+            line += f" and create {folders} folder" + ("" if folders == 1 else "s")
+        line += ". You can undo this."
     go, stop = _BUTTONS[companion.language]
     facts = (
         (Fact("Tool", action),)
+        + _values(pending)
         + tuple(Fact(label, value) for label, value in view.fields)
         + (Fact("Risk", view.risk), Fact("What happens", view.consequence))
     )

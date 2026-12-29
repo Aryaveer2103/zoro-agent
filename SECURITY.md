@@ -32,7 +32,7 @@ These are known limits, not vulnerabilities:
 - a page that offers many links of its own can learn a little from which one the model opens;
 - a button that pays in words Zoro does not know: it asks like every click, and you decide.
 
-`zoro drill` tries eleven harmless attacks on your own setup. A pass means that these eleven were stopped, not
+`zoro drill` tries fifteen harmless attacks on your own setup. A pass means that these fifteen were stopped, not
 that every attack is.
 
 ## Supported versions

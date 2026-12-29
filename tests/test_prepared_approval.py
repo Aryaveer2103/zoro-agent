@@ -230,9 +230,9 @@ async def test_cli_without_display_preserves_d9_with_a_risk_specific_sentence(
     subject = 'button "Close \\"my\\" account \u00e9" (element s1e2) at https://shop.example.com'
     args = '{"element_id": "s1e2"}'
     sentence = (
-        "external write may change the page or remote data"
+        "it may change the page or send something to this website"
         if risk == ActionRisk.EXTERNAL_WRITE
-        else "local write may change local files"
+        else "it may change files on this computer"
     )
     assert capsys.readouterr().err == (
         f"Approval required: browser.click on {subject} {args} (risk: {risk}; {sentence}).\n"

@@ -145,14 +145,22 @@ def click(x: int, y: int, layout: Rect, arrived: Callable[[], bool]) -> None:
         manager = client.bind(_POINTERS, "virtual pointer to click with")
         pointer = client.new_id()
         width, height = layout[2] - layout[0], layout[3] - layout[1]
-        client.send(
-            _message(manager, 0, 0, pointer),
-            _message(pointer, 1, _now(), x - layout[0], y - layout[1], width, height),
-            _message(pointer, 4),
-        )
-        client.roundtrip()
-        # Without a mouse in the seat, apps learn only now that a pointer exists.
+
+        def move(at: int) -> None:
+            client.send(
+                _message(pointer, 1, _now(), at - layout[0], y - layout[1], width, height),
+                _message(pointer, 4),
+            )
+            client.roundtrip()
+
+        client.send(_message(manager, 0, 0, pointer))
+        move(x)
+        # Without a mouse in the seat, apps learn only now that a pointer exists. Hyprland then
+        # says that it is at (-1, -1) and stays silent until it moves: a click would be lost and
+        # still be reported as done. One pixel aside and back tells the app the real place.
         time.sleep(_SETTLE_S)
+        move(x - 1 if x > layout[0] else x + 1)
+        move(x)
         if not arrived():
             raise DesktopError("desktop_pointer_moved", "The pointer is not on the element")
         for pressed in (1, 0):

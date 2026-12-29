@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from zoro.storage import read_document, write_document
-from zoro.tools.base import ToolError, whole
+from zoro.tools.base import ToolError, display_lines, whole
 
 MAX_FILES = 5000
 MAX_BYTES = 300 * 1024 * 1024
@@ -275,6 +275,12 @@ class Shadow:
                 size = (change.after or change.before or Seen(0, "", 0)).size
                 word = {"added": "NEW", "changed": "CHANGE", "removed": "REMOVE"}[change.kind]
                 out.append(f"{word} {change.path} ({size:,} bytes)")
+                if change.before and change.after and change.before.mode != change.after.mode:
+                    out.append(
+                        f"  Permissions: {change.before.mode:04o} to {change.after.mode:04o}"
+                    )
+                elif change.before is None and change.after is not None:
+                    out.append(f"  Permissions: {change.after.mode:04o}")
                 if change.kind != "removed":
                     out += _difference(
                         real.read(change.path, _TEXT) if change.kind == "changed" else b"",
@@ -402,6 +408,6 @@ def _difference(before: bytes | None, after: bytes | None) -> list[str]:
             raise ValueError
     except ValueError:
         return ["  (not shown: not plain text, or too long)"]
-    rows = difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=1)
+    rows = difflib.unified_diff(display_lines(old), display_lines(new), lineterm="", n=1)
     # The first two rows are its header. By place, not by looks: "++i" in a file looks the same.
     return ["  " + row for row in list(rows)[2:]]

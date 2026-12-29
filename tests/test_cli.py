@@ -64,7 +64,9 @@ def test_cli_rejects_unknown_action_format_before_resources(tmp_path):
     assert not (tmp_path / "runs").exists()
 
 
-def test_cli_requires_explicit_model(monkeypatch):
+def test_cli_requires_explicit_model(monkeypatch, tmp_path):
+    # The CLI also accepts the window's saved choice. Never use the real profile.
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.delenv("ZORO_MODEL", raising=False)
     result = subprocess.run(
         [sys.executable, "-m", "zoro.cli", "Read a page"], capture_output=True, text=True

@@ -165,10 +165,11 @@ def _first_clause(text: str) -> int:
     words = text.split(" ")
     if len(words) <= FIRST_CHUNK_WORDS:
         return 0
-    for index in range(3, len(words) - 1):
+    for index in range(3, min(FIRST_CHUNK_WORDS + 1, len(words) - 1)):
         if words[index - 1].endswith(","):
             return len(" ".join(words[:index]))
-    return 0
+    # Stream only a complete prefix, keeping the word still being written for the next chunk.
+    return len(" ".join(words[:FIRST_CHUNK_WORDS]))
 
 
 class Log(Protocol):

@@ -2,7 +2,6 @@
 
 import argparse
 import asyncio
-import getpass
 import sys
 from pathlib import Path
 
@@ -36,12 +35,7 @@ def show(server: McpServer) -> None:
 async def _main(args: argparse.Namespace) -> None:
     keys, mine = CredentialStore(), store()
     if args.command == "add":
-        given = []
-        try:
-            for name in args.secret:
-                value = getpass.getpass(f"{name} (not shown): ")
-                await keys.set(f"mcp.{args.name}.{name}", value)
-                given.append(name)
+        async with install.new_credentials(mine, keys, args.name, tuple(args.secret)):
             server = await install.add(
                 mine,
                 keys,
@@ -53,10 +47,6 @@ async def _main(args: argparse.Namespace) -> None:
                 folder=args.folder,
                 folder_write=args.write,
             )
-        except BaseException:
-            for name in given:
-                await keys.remove(f"mcp.{args.name}.{name}")
-            raise
         show(server)
         print("Every tool asks you before each use. To let one run without asking because it only")
         print(f"reads:  zoro mcp risk {args.name} TOOL read")

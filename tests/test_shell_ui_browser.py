@@ -16,7 +16,7 @@ CARD = {
         ["Arguments", '{"element_id": "s1e2"}'],
     ],
     "details": [],
-    "consequence": "external write may change the page or remote data",
+    "consequence": "it may change the page or send something to this website",
     "arming_ms": 600,
     "title": "Before I do this",
     "line": "I'd like to click the button “Close account” on this page.",
@@ -120,6 +120,7 @@ def test_card_shows_template_line_facts_and_voice_note(page):
     set_view(page, base_view(running=True, approval=CARD))
     assert page.inner_text("#card-line") == CARD["line"]
     assert page.inner_text("#card-voice").endswith("can't take a yes by voice.")
+    page.locator("#card-technical summary").click()
     assert page.locator("#card-facts dt").all_inner_texts() == ["Tool", "Risk"]
     set_view(page, base_view(running=True, approval=dict(CARD, call_id="b" * 32), voice=None))
     assert page.is_hidden("#card-voice")
@@ -248,7 +249,7 @@ def test_a_clear_command_starts_at_once_and_an_unsure_one_waits(page):
 def test_speech_alone_never_starts_a_task_that_may_act_without_asking(page):
     set_view(page, base_view())
     page.click("#permission-pill")
-    page.get_by_role("option", name="Files, shell and forms").click()
+    page.get_by_role("option", name="Files and isolated shell").click()
     set_view(page, said("sort my downloads", 1))
     assert not [c for c in calls(page) if c[0] == "submit"]
     assert page.input_value("#command") == "sort my downloads"
@@ -450,3 +451,96 @@ def test_settings_switch_an_optional_power(page):
     page.keyboard.press("Control+,")
     page.get_by_role("group", name="Clipboard").get_by_text("On").click()
     assert ["power", "clipboard", True] in calls(page)
+
+
+def test_chatgpt_effort_picker_defaults_to_balanced(page):
+    choice = {
+        "id": "chatgpt:fixture",
+        "label": "ChatGPT",
+        "status": "untested",
+        "efforts": ["Fast", "Balanced", "Deep"],
+    }
+    set_view(page, base_view(models={"selected": None, "choices": [choice]}))
+    picker = page.locator("#model-effort")
+    assert picker.input_value(timeout=1000) == "Balanced"
+    picker.select_option("Deep")
+    page.locator("#model-menu .item").first.click()
+    assert ["select_model", "chatgpt:fixture#Deep"] in calls(page)
+
+
+def test_model_hint_is_scoped_to_the_signed_in_pilot_winner(page):
+    choices = [
+        {"id": name, "label": name, "status": "untested"}
+        for name in ["chatgpt:gpt-6.2-sol", "other:gpt-6.2-sol", "chatgpt:gpt-6-luna"]
+    ]
+    set_view(page, base_view(models={"selected": None, "choices": choices}))
+    menu = page.locator("#model-menu")
+    assert menu.get_by_text("Recommended · 12/12 in Zoro’s pilot", exact=True).count() == 1
+    assert "Recommended" in menu.locator(".item").first.inner_text()
+    assert ["select_model", "chatgpt:gpt-6.2-sol"] not in calls(page)
+
+
+def test_approval_speaks_plainly_and_keeps_exact_facts_clickable(page):
+    card = dict(
+        CARD,
+        facts=[
+            ["Tool", "workspace.organise"],
+            ["Plan", "6 moves; 0 new folders"],
+            ["Risk", "local_write"],
+            ["What happens", "Moves files in this folder."],
+        ],
+        line="Move 6 files. You can undo this.",
+    )
+    set_view(page, base_view(running=True, approval=card))
+    visible = page.locator("#card").inner_text()
+    assert "workspace.organise" not in visible and "local_write" not in visible
+    assert "Moves files in this folder." in visible
+    page.locator("#card summary").click(timeout=1000)
+    expanded = page.locator("#card").inner_text()
+    assert "workspace.organise" in expanded and "local_write" in expanded
+    assert "6 moves" in expanded
+
+
+def test_the_activity_list_collapses_consecutive_limit_updates_across_refreshes(page):
+    for seconds in [15, 6, 2]:
+        page.evaluate(
+            "(s) => window.__zoro.addEvent('model_rate_limited', 'Waiting ' + s + ' s')", seconds
+        )
+        set_view(page, base_view())
+        page.wait_for_function(
+            "(s) => document.querySelector('#activity').textContent.includes('Waiting '+s+' s')",
+            arg=seconds,
+            timeout=1500,
+        )
+    assert page.locator("#activity li").count() == 1
+    page.evaluate("window.__zoro.addEvent('model_started','Working')")
+    page.evaluate("window.__zoro.addEvent('model_rate_limited','Waiting 11 s')")
+    set_view(page, base_view())
+    page.wait_for_function(
+        "() => document.querySelector('#activity').textContent.includes('Waiting 11 s')",
+        timeout=1500,
+    )
+    assert page.locator("#activity li").count() == 3
+
+
+def test_text_for_a_page_is_in_sight_before_details_are_opened(page):
+    from zoro import approval_view
+    from zoro.persona import templates
+    from zoro.persona.settings import Companion
+    from zoro.policy.approvals import ApprovalTarget, PendingApproval
+    from zoro.policy.risk import ActionRisk
+    from zoro.tools.base import ToolCall
+
+    arguments = {"element_id": "s1e3", "text": "My notes for Monday"}
+    item = PendingApproval(
+        call=ToolCall(id="c" * 32, name="browser.type", arguments=arguments),
+        risk=ActionRisk.EXTERNAL_WRITE,
+        target=ApprovalTarget(role="textbox", name="Message", origin="https://a.example"),
+    )
+    real = templates.card(item, approval_view.build(item), Companion()).view()
+    set_view(page, base_view(running=True, approval={**CARD, **real}))
+    seen = page.locator("#card").inner_text()
+    assert "My notes for Monday" in seen and "https://a.example" in seen
+    assert "s1e3" not in seen and "external" not in seen
+    page.locator("#card-technical summary").click()
+    assert 'textbox "Message" (element s1e3)' in page.locator("#card-facts").inner_text()

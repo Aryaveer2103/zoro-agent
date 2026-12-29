@@ -1,5 +1,28 @@
 # Architectural decisions
 
+## 2026-12-29: D172 What the last check before alpha.2 found
+
+Each point has a test that failed first.
+
+- **A card shows every value that the model chose.** Code names are folded under "Details". That also
+  folded the arguments, so a person approved "type 23 characters" without the text. A call without a
+  prepared display now gets one line for each value; only the raw form is folded.
+- **A usage limit can arrive after HTTP 200,** in an `error` event with its reason one level down. It was
+  shown as "stopped without an answer", and the relay did not see a limit.
+- **An ID that Zoro gave out is not a fact.** After a failed call an answer may state only numbers that a
+  result shows (D129). Exact IDs of successful results are taken out before that check; nothing else is.
+- **A click needs a second movement.** With no mouse in the seat Hyprland tells the app that the pointer is
+  at (-1, -1). The click was lost and reported as done. The pointer now moves one pixel aside and back.
+- **A start without a connection keeps the chosen ChatGPT model.** Signed out, it asks for a model.
+
+## 2026-12-29: D171 Browser demonstrations and permissions
+
+A manual demonstration runs between tasks in one temporary Chromium page. The isolated listener
+transmits only trusted actions from a fixed vocabulary. Text becomes an empty parameter. The
+person can shorten the draft and name it before the existing save card. Replay still checks each
+target and requests permission. A web page can cause an effect on any click or input, so these
+actions keep their approval cards even when the page looks public.
+
 ## 2026-12-28: D170 What a fresh reviewer found in the public copy
 
 One reviewer without any context attacked the copy before it was published. Each point has a test.

@@ -99,7 +99,7 @@ async def test_every_file_change_gets_its_card_in_the_window(window):
         )
     await shell.finished()
     assert [tool for tool, _ in seen] == ["workspace.edit", "workspace.organise", "workspace.undo"]
-    assert "a.txt" in seen[0][1] and "move 1 items" in seen[1][1]
+    assert "a.txt" in seen[0][1] and seen[1][1] == "Move 1 file. You can undo this."
     assert files(root) == {"a.txt": "new words\n", "in/b.txt": "b\n"}
 
 
