@@ -31,7 +31,6 @@ from zoro.intelligence.generative.registry import ModelChoice
 from zoro.intelligence.generative.vision import sees_images
 from zoro.memory.service import default_path as default_memory_path
 from zoro.notify import notify
-from zoro.persona import settings as persona_settings
 from zoro.persona.settings import Companion
 from zoro.platform import Feature, System, local_data
 from zoro.product import DATA_FOLDER, NAME
@@ -42,6 +41,7 @@ from zoro.shell.core import ShellCore
 from zoro.shell.events import EventLog, LogHandler
 from zoro.shell.hotkey import HotkeyTaken, HotkeyThread, label, parse
 from zoro.shell.instance import SingleInstance
+from zoro.shell.start import load_companion, start_hub
 from zoro.shell.window import START_OPTIONS, WindowDriver, create_window
 from zoro.telemetry import configure_logging
 from zoro.tools.browser.on_demand import OnDemandBrowser
@@ -203,14 +203,6 @@ def start_hotkey(
         print(str(exc), file=sys.stderr)
         raise SystemExit(1) from exc
     return hotkey
-
-
-def load_companion() -> tuple[Companion, Path | None]:
-    try:
-        path = persona_settings.settings_path()
-    except ValueError:
-        return Companion(), None
-    return persona_settings.load(path), path
 
 
 def apps_path(args: argparse.Namespace) -> Path | None:
@@ -495,20 +487,6 @@ def _on_signals(shell: "Shell") -> None:
         signal.signal(number, handle)
 
 
-async def start_hub(hub: Any, choice: ModelChoice | None) -> str | None:
-    """Open the model hub with the remembered model. A key that cannot be read must not keep the
-    window from opening: the person chooses again. Returns what to tell them, or None."""
-    from zoro.intelligence.generative.credentials import CredentialError
-
-    try:
-        await hub.initialize(choice)
-    except (CredentialError, ValueError) as exc:
-        await hub.initialize(None)
-        if not isinstance(exc, CredentialError):
-            return "The last model could not be opened. Check its key or choose another model."
-    return cast("str | None", hub.key_problem)
-
-
 def _run(args: argparse.Namespace) -> int:
     import webview  # noqa: F401 - Lazy (D18): only the shell needs the GUI toolkit.
 
@@ -690,6 +668,31 @@ def _run_with(
             **options,
         )
 
+    def job_opener(job_folder: Path | None, change: bool) -> AbstractAsyncContextManager[Session]:
+        # D185: what there is only once stays with the window's own task: the desktop, the
+        # clipboard, the person's own browser profile, the sandbox and connected tool servers.
+        async def same_model(_: Any) -> Any:
+            return core.model_hub
+
+        only_once = {"clipboard": False, "browser_profile": None, "mcp_config": None}
+        return open_session(
+            config,
+            model=args.model,
+            base_url=args.base_url,
+            api_key="",
+            provider_factory=same_model,
+            artifact_root=args.artifacts,
+            headless=True,
+            browser_factory=OnDemandBrowser,
+            trusted_destinations=tuple(args.trust_destination),
+            workspace_root=job_folder,
+            workspace_write_root=job_folder if change else None,
+            undo_history=args.undo_history,
+            action_format=args.action_format,
+            **{**options, **only_once},
+        )
+
+    core.jobs.opener = job_opener
     if args.workspace_write_root is not None or args.workspace_root is not None:
         given = args.workspace_write_root or args.workspace_root
         core.given_folder = (

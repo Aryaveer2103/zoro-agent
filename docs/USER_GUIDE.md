@@ -41,9 +41,34 @@ When the same kind of task has worked three times, Zoro offers to remember it. T
 and the sentence that starts it, for example "search {text_1} in the shop". After that the sentence runs
 the steps without a model, and changes still ask. If a page looks different, Zoro says so and your model
 goes on. Under **Memory → Skills** you can change the sentences, switch a shortcut off or delete it.
-Zoro keeps no typed text. For now this works in the browser and for reading files.
+Zoro keeps no typed text. This works in the browser, for reading files, and for **sorting a folder by file type**:
+Zoro keeps only the rule (pdf to Documents), looks into the folder again each time, and asks with the new plan.
+Files of other types stay where they are. You need not wait for the third time: open **Memory → Skills** after a task.
 
 **Notes about apps** are on the same page. Zoro adds one only after a task that worked; you can add your own.
+
+## Let Zoro wait for something
+
+Say or type `when the download is finished, tell me`. Zoro watches your download folder without a model.
+
+Routines live under Autonomy, in "Scheduled tasks": every hour, every day, once, or when a new file appears.
+They can only read; a change waits for you as a card. "Only when this page changes" compares a page without a
+model and runs the routine only after a change. You also set the most tokens a day and which model they use.
+
+To go on with the window closed, switch on "Also when my window is closed" there, or run
+`zoro background on` (Linux with systemd). `zoro background status` says what it waits for and
+`zoro background off` removes it.
+
+## Several jobs at once
+
+While a task runs, type the next one and press Enter. It runs beside the first, up to three in all. Each has its own
+browser, its own token limit and its own receipt.
+
+- Press **Give it a folder** first if the next job needs files. Two jobs never get the same folder, or one inside the other.
+- A second job always asks before a change. The card says which job asks and how many questions come after it.
+- **Stop** ends one job, **Stop all** and the stop key end them all. **Take back** undoes the changes of a finished job.
+- The desktop, the clipboard, your own browser profile, programs and tool servers belong to the first task only.
+- The model stays the same until all jobs are done. Routines wait too.
 
 ## Let Zoro work with files
 

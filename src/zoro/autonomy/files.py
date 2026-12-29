@@ -4,6 +4,9 @@ All disk work for the journal, the queue, the schedules and the ledger runs here
 asyncio loop. The queue is bounded (`Busy` beyond it), jobs run in the order accepted, `close()`
 drains what was accepted and joins the thread, and `abandon()` (crash tests only) drops the queue
 as a killed process would.
+
+With a `lock` file (D182) every job also holds that file's lock, so the window and a routine that
+the background service started can use the same folder at the same time, one job after the other.
 """
 
 import asyncio
@@ -11,9 +14,10 @@ import contextlib
 import json
 import os
 import queue
+import sys
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -31,7 +35,8 @@ class Busy(Exception):
 
 
 class Worker:
-    def __init__(self, name: str):
+    def __init__(self, name: str, lock: Path | None = None):
+        self._file_lock = lock
         self._queue: queue.Queue[tuple[Callable[[], Any], Future[Any] | None] | None] = queue.Queue(
             maxsize=QUEUE
         )
@@ -57,7 +62,8 @@ class Worker:
             if future is not None and not future.set_running_or_notify_cancel():
                 continue  # Cancelled while queued: it never runs. A running job finishes.
             try:
-                result = job()
+                with one_at_a_time(self._file_lock):
+                    result = job()
             except BaseException as exc:
                 if future is not None:
                     future.set_exception(exc)
@@ -124,6 +130,23 @@ class Worker:
             self._queue.put((lambda: None, None))
             self._queue.put(None)
             await asyncio.to_thread(self._thread.join, JOIN_S)
+
+
+@contextlib.contextmanager
+def one_at_a_time(lock: Path | None) -> Iterator[None]:
+    """Between programs, for one short file job. The kernel frees it when a program dies."""
+    if lock is None or sys.platform == "win32":  # There is no background service on Windows.
+        yield
+        return
+    import fcntl
+
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    handle = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)
 
 
 def write_atomic(path: Path, data: bytes) -> None:

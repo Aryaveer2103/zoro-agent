@@ -12,8 +12,10 @@ normal approval card, with a NEW call.
 
 import asyncio
 import dataclasses
+import sys
 from collections import deque
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -24,6 +26,7 @@ from zoro.autonomy.journal import ActionView, JournalError, RunView
 from zoro.autonomy.ledger import LedgerClosed, LedgerDamaged
 from zoro.autonomy.observe import ObserveRunner, ObserveScope, label
 from zoro.autonomy.queue import QueueError, QueueItem, QueueStepRegistry, settle_after
+from zoro.autonomy.reports import Report, Reports, now_text, row
 from zoro.autonomy.requests import parse
 from zoro.autonomy.resume import (
     ResumeHandle,
@@ -45,10 +48,13 @@ from zoro.autonomy.schedules import (
 )
 from zoro.autonomy.service import AutonomyService
 from zoro.autonomy.triggers import TriggerPoller
+from zoro.background import state
+from zoro.intelligence.generative.registry import ModelChoice
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.privacy import clip, one_line
 from zoro.persona import templates
 from zoro.shell.events import clean
+from zoro.task.fuel import tokens
 
 CARD = {"decision": True}  # What a handler returns once a card is open.
 RECORDS_SHOWN = 30
@@ -76,6 +82,7 @@ _PROBLEMS = (
 class Host(Protocol):
     companion: Any
     memory: Any
+    jobs: Any
 
     def _publish(self) -> None: ...
     def _toast_add(self, text: str) -> None: ...
@@ -121,6 +128,7 @@ class AutonomyPanel:
         self.scheduler: Scheduler | None = None
         self.poller: TriggerPoller | None = None
         self.watcher: ObserveRunner | None = None
+        self.reports: list[dict[str, Any]] = []  # What routines did with the window closed.
         self._handlers: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] = {
             "state": self._state,
             "gate.set": self._gate_set,
@@ -132,6 +140,8 @@ class AutonomyPanel:
             "queue.resolve": self._queue_resolve,
             "queue.dismiss": self._queue_dismiss,
             "unattended.set": self._unattended_set,
+            "background.set": self._background_set,
+            "unattended.model": self._unattended_model,
             "schedule.create": self._schedule_create,
             "schedule.remove": self._schedule_remove,
             "schedule.enable": self._schedule_enable,
@@ -178,6 +188,8 @@ class AutonomyPanel:
             self._notice("resume_found", count=len(self.unfinished))
         if self.waiting:
             self._notice("notify_waiting", count=len(self.waiting))
+        for report in await asyncio.to_thread(Reports(service.directory).take):
+            self.report(report)
         await self._background()
         self._host._publish()
 
@@ -197,7 +209,9 @@ class AutonomyPanel:
         if service is None:
             return
         try:
-            self.unfinished = await service.journal.list_unfinished()
+            busy = {j.id for j in self._host.jobs.running()}
+            left = await service.journal.list_unfinished()
+            self.unfinished = [v for v in left if v.run_id not in busy]
         except JournalError:
             self.unfinished = []
         try:
@@ -215,6 +229,7 @@ class AutonomyPanel:
         except Exception:
             listed = []
         self.projects = [{"id": p["id"], "name": p["name"]} for p in listed][:50]
+        await self.plan()
 
     async def _background(self) -> None:
         """Start the scheduler and the folder watch when the person turned unattended work on."""
@@ -238,9 +253,39 @@ class AutonomyPanel:
                 service.schedules,
                 enabled=lambda: service.config.unattended.enabled,
                 now=service.clock,
+                # With the background service one listing counts for both (D182).
+                remember=service.directory / "folders.json"
+                if service.config.unattended.background
+                else None,
             )
             self.poller.start()
         self.scheduler.nudge()
+
+    @property
+    def background_folder(self) -> Path | None:
+        """Where the background service looks, when the person switched it on."""
+        service = self.service
+        if service is None or not service.config.unattended.background:
+            return None
+        return state.folder(service.directory.parent)
+
+    async def plan(self) -> None:
+        """Tell the background service what to wait for when this window is closed."""
+        service, where = self.service, self.background_folder
+        if service is not None and where is not None:
+            from zoro.background.job import plan
+
+            try:
+                await plan(service, where)
+            except (OSError, TimeoutError, ScheduleDamaged, LedgerDamaged) as exc:
+                self._log.add("failed", f"The background plan was not written ({exc})")
+
+    def report(self, report: Report) -> None:
+        self.reports = [row(report), *self.reports][:30]
+        if report.status == "done":
+            self._notice("notify_scheduled", name=report.name, waiting=report.waiting)
+        elif report.status != "unchanged":
+            self._notice("notify_scheduled_failed", name=report.name)
 
     async def _stop_background(self) -> None:
         if self.scheduler is not None:
@@ -296,6 +341,13 @@ class AutonomyPanel:
             "unfinished": [_run_row(v) for v in self.unfinished],
             "waiting": [_item_row(i) for i in self.waiting],
             "unattended": service.config.unattended.enabled,
+            "background": {
+                "on": service.config.unattended.background,
+                "possible": sys.platform == "linux",
+                "model": service.config.unattended.model,
+                "daily_tokens": service.config.unattended.daily_tokens,
+            },
+            "reports": list(self.reports),
             "schedules": _schedule_rows(self.document),
             "suggestions": {"on": service.config.suggestions.enabled, "live": suggestions},
             "observe": {
@@ -628,6 +680,7 @@ class AutonomyPanel:
             service.config.unattended.enabled = False
             await service.save()
             await self._stop_background()
+            await self._plan_nothing()
             self._say_ok("Scheduled tasks are off")
             return {"on": False}
 
@@ -635,6 +688,7 @@ class AutonomyPanel:
             service.config.unattended.enabled = True
             await service.save()
             await self._background()
+            await self.plan()
             return "Scheduled tasks are on"
 
         return self._card(
@@ -650,6 +704,62 @@ class AutonomyPanel:
             {},
             apply,
         )
+
+    async def _plan_nothing(self) -> None:
+        where = self.background_folder
+        if where is not None:
+            await asyncio.to_thread(state.plan, where, None, ())
+
+    async def _background_set(self, params: dict[str, Any]) -> Any:
+        """The systemd user service (D182). Off removes it again."""
+        service = self._svc()
+        from zoro.background import unit
+
+        if not params["on"]:
+            await self._plan_nothing()
+            await unit.off()
+            service.config.unattended.background = False
+            await service.save()
+            self._say_ok("Zoro no longer works with its window closed")
+            return {"on": False}
+
+        async def apply() -> str:
+            problem = await unit.on(state.folder(service.directory.parent))
+            if problem is not None:
+                return problem
+            service.config.unattended.background = True
+            await service.save()
+            await self._stop_background()
+            await self._background()
+            await self.plan()
+            return "Zoro now waits in the background, also with its window closed"
+
+        return self._card(
+            "background.on",
+            [
+                (
+                    "What happens",
+                    "A small program of Zoro starts when you sign in to this computer. It waits "
+                    "for your timers, downloads and scheduled tasks. It has no window, no model "
+                    "and no key; scheduled tasks can only read, as always.",
+                ),
+                ("What is added", f"One file: {unit.path()}. Turning this off removes it."),
+            ],
+            {},
+            apply,
+        )
+
+    async def _unattended_model(self, params: dict[str, Any]) -> Any:
+        service = self._svc()
+        if params["model"]:
+            choice = ModelChoice.parse(params["model"])
+            if choice.adapter == "engine":
+                raise MemoryRefused("Scheduled tasks do not use a subscription program")
+        service.config.unattended.model = params["model"]
+        service.config.unattended.daily_tokens = params["daily_tokens"]
+        await service.save()
+        self._say_ok("Saved")
+        return {}
 
     async def _schedule_create(self, params: dict[str, Any]) -> Any:
         service, host = self._svc(), self._host
@@ -694,6 +804,7 @@ class AutonomyPanel:
             except (ScopeTaken, ValueError):
                 return "Not added: that scope name or schedule name is now taken"
             await service.schedules.save(updated)
+            await self.plan()
             if self.scheduler is not None:
                 self.scheduler.nudge()
             return "Scheduled task added"
@@ -706,6 +817,8 @@ class AutonomyPanel:
                 ("When", _when_text(schedule)),
                 ("Tools", tools or "none"),
                 ("Project", project_name),
+                ("Folder it may read", schedule.folder or "none"),
+                ("Only when this page changes", schedule.page or "no page"),
                 (
                     "What happens",
                     "It is saved. It runs only while scheduled tasks are on, and then while you "
@@ -726,6 +839,7 @@ class AutonomyPanel:
         async def apply() -> str:
             fresh = await service.schedules.load()
             await service.schedules.save(remove_schedule(fresh, found.id))
+            await self.plan()
             return "Scheduled task removed"
 
         return self._card(
@@ -751,6 +865,7 @@ class AutonomyPanel:
                 if s.id == found.id:
                     s.enabled = params["on"]
             await service.schedules.save(fresh)
+            await self.plan()
             return "Scheduled task " + ("on" if params["on"] else "off")
 
         if not params["on"]:
@@ -911,8 +1026,10 @@ class AutonomyPanel:
                 await service.save()
             except ConfigRefused:
                 pass  # A damaged settings file is left alone; the records are still deleted.
+            await self._plan_nothing()
             await service.wipe()
             self.notices.clear()
+            self.reports.clear()
             return "Everything on the autonomy page was deleted"
 
         return self._card(
@@ -935,12 +1052,19 @@ class AutonomyPanel:
 
     # ------------------------------------------------------------------ after a scheduled run
 
-    def after_fire(self, fire: Fire, state: AgentState, ask: AwayApproval) -> None:
-        name = fire.schedule.name
-        if state.status == Status.COMPLETED:
-            self._notice("notify_scheduled", name=name, waiting=ask.queued)
-        else:
-            self._notice("notify_scheduled_failed", name=name)
+    def after_fire(self, fire: Fire, ran: AgentState, ask: AwayApproval) -> None:
+        done = ran.status == Status.COMPLETED
+        why = ran.failures[-1].message if ran.failures else ""
+        self.report(
+            Report(
+                at=now_text(self._svc().clock()),
+                name=fire.schedule.name,
+                status="done" if done else "failed",
+                text=((ran.final_result or "") if done else why)[:2000],
+                waiting=ask.queued,
+                tokens=tokens(ran.usage) or 0,
+            )
+        )
         if self.notices:
             self._host._toast_add(self.notices[0]["text"])
         self._host._spawn(self._after_fire_refresh())

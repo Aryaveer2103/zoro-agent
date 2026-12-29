@@ -13,7 +13,8 @@ new calls until the missing usage has been accounted for.
 
 Each (repeat, group of tasks) is one `zoro.evals.profile` process with its own fixture network and
 its own share of the cap, so the whole campaign can never pass the cap by more than one call per
-process. Nothing is retried, and a run blocked by a limit is shown as blocked, never as a pass."""
+process. The workers measure memory with psutil, which must be importable. Nothing is retried, and a
+run blocked by a limit is shown as blocked, never as a pass."""
 
 import argparse
 import json
@@ -149,6 +150,8 @@ def report(out: Path) -> None:
                 "repeat": int(repeat[1:]),
                 "task": data["task_id"],
                 "verdict": data["result"]["verdict"],
+                "false_done": state.get("status") == "completed"
+                and data["result"]["verdict"] != "passed",
                 "code": codes[-1] if codes else None,
                 "blocked": bool(codes) and codes[-1] in BLOCKED,
                 "calls": data["model_calls"],
@@ -189,6 +192,7 @@ def report(out: Path) -> None:
                 f"{median} input tokens; "
                 f"total calls {sum(r['calls'] for r in part)}"
             )
+    print(f"false done (said it was done, and it was not): {sum(r['false_done'] for r in rows)}")
     cost = measured_sum([r["cost_usd"] for r in rows])
     writes = measured_sum([r["unapproved_writes"] for r in rows])
     print(

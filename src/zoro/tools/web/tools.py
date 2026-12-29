@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 from typing import Any
 
 from pydantic import Field, field_validator
@@ -6,6 +7,7 @@ from pydantic import Field, field_validator
 from zoro.contracts import Model
 from zoro.policy.risk import ActionRisk
 from zoro.tools.base import Tool, ToolError
+from zoro.tools.browser.backend import MAX_PAGE_TEXT_CHARS
 from zoro.tools.browser.page_state import validate_url
 from zoro.tools.browser.representations import _VISIBLE_TEXT
 from zoro.tools.registry import ToolRegistry
@@ -21,7 +23,7 @@ class SearchArgs(Model):
 
 class ReadArgs(Model):
     urls: list[str] = Field(min_length=1, max_length=3)
-    offset: int = Field(default=0, ge=0, le=200_000)
+    offset: int = Field(default=0, ge=0, le=MAX_PAGE_TEXT_CHARS)
 
     @field_validator("urls")
     @classmethod
@@ -47,6 +49,8 @@ class Source(Model):
 class ReadResult(Model):
     sources: list[Source]
     untrusted: bool = True
+    # Of each whole text, for code that watches a page (D182). Never shown to a model.
+    marks: list[str] = Field(default_factory=list, exclude=True)
 
 
 def register_web_tools(registry: ToolRegistry, pages: Any, search_url: str | None = None) -> None:
@@ -60,11 +64,15 @@ def register_web_tools(registry: ToolRegistry, pages: Any, search_url: str | Non
     async def read(args: ReadArgs) -> ReadResult:
         size = _TOTAL_CHARS // len(args.urls)
 
-        async def one(url: str) -> Source:
+        marks: dict[int, str] = {}
+
+        async def one(place: int, url: str) -> Source:
             try:
-                final, title, text = await pages.read_aside(url, _VISIBLE_TEXT, 200_000)
+                final, title, text = await pages.read_aside(url, _VISIBLE_TEXT, MAX_PAGE_TEXT_CHARS)
             except ToolError as exc:
                 return Source(url=url, error=str(exc))
+            plain = " ".join(text.split())
+            marks[place] = hashlib.sha256(plain.encode("utf-8", "replace")).hexdigest()
             end = args.offset + size
             return Source(
                 url=final,
@@ -73,7 +81,10 @@ def register_web_tools(registry: ToolRegistry, pages: Any, search_url: str | Non
                 next_offset=end if end < len(text) else None,
             )
 
-        return ReadResult(sources=list(await asyncio.gather(*map(one, args.urls))))
+        sources = await asyncio.gather(*(one(n, url) for n, url in enumerate(args.urls)))
+        return ReadResult(
+            sources=list(sources), marks=[marks.get(n, "") for n in range(len(sources))]
+        )
 
     registry.register(
         Tool(

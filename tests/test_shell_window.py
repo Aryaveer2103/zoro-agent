@@ -28,6 +28,7 @@ CODE = [
     "memory.js",
     "autonomy.js",
     "knights.js",
+    "jobs.js",
 ]
 BUNDLED = sorted(
     [*CODE, "fonts/archivo.woff2", "fonts/jbmono.woff2"]
@@ -56,6 +57,8 @@ TWENTY_SIX = sorted([*TWENTY_FOUR, "ask_again", "rewind"])
 THIRTY = sorted(
     [*TWENTY_SIX, "talk", "layout", "chatgpt", "power", "engine_sign_in", "engine_allow"]
 )
+# D185 adds `job`: it starts and stops jobs beside the window's task and cannot answer a card.
+THIRTY = sorted([*THIRTY, "job"])
 
 
 class Recorder:
@@ -83,6 +86,7 @@ class Core:
     def engine_sign_in(self, name): ...
     def engine_allow(self, name): ...
     def power(self, name, on): ...
+    def job(self, action, value=None): ...
     def quit(self): ...
     def mute(self, on): ...
     def quiet(self): ...

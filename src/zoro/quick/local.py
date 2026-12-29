@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from zoro.background import state
 from zoro.quick import Quick
 
 MAX_TIMERS = 20
@@ -32,16 +33,58 @@ def spoken(seconds: float) -> str:
 class Timer:
     ends: float
     note: str | None
+    saved: str | None = None  # Its place in the background service's list (D182).
     task: "asyncio.Task[None] | None" = field(default=None, repr=False)
 
 
 class Timers:
-    """They run while Zoro runs. `rang` is told when one ends."""
+    """They run while Zoro runs. `rang` is told when one ends. With the background service on
+    (`where`), each is also in its list, and goes on when the window is closed (D182)."""
 
-    def __init__(self, rang: Callable[[Timer], Awaitable[None]]):
-        self._rang, self.running = rang, list[Timer]()
+    def __init__(
+        self,
+        rang: Callable[[Timer], Awaitable[None]],
+        where: Callable[[], Path | None] = lambda: None,
+    ):
+        self._rang, self.running, self.where = rang, list[Timer](), where
 
-    def start(self, seconds: int, note: str | None) -> Timer:
+    async def keep(self, timer: Timer, seconds: int) -> bool:
+        where = self.where()
+        if where is None:
+            return False
+        at = time.time() + seconds
+        try:
+            wait = await asyncio.to_thread(state.add, where, "timer", at=at, note=timer.note or "")
+        except (OSError, ValueError, TimeoutError):
+            return False
+        timer.saved = wait.id
+        return True
+
+    async def forget(self, timers: list[Timer]) -> int:
+        """How many were still in the service's list. One that cannot be asked counts as there."""
+        where, there = self.where(), 0
+        for timer in timers:
+            if where is None:
+                there += timer.saved is not None
+            elif timer.saved is not None:
+                try:
+                    there += await asyncio.to_thread(state.remove, where, timer.saved)
+                except (OSError, TimeoutError):
+                    there += 1
+        return there
+
+    async def restore(self) -> None:
+        """Timers that were set before this window opened."""
+        where = self.where()
+        if where is None:
+            return
+        have = {t.saved for t in self.running}
+        for wait in (await asyncio.to_thread(state.load, where)).waits:
+            left = wait.at - time.time()
+            if wait.kind == "timer" and left > 0 and wait.id not in have:
+                self.start(left, wait.note or None).saved = wait.id
+
+    def start(self, seconds: float, note: str | None) -> Timer:
         if len(self.running) >= MAX_TIMERS:
             raise QuickError(f"There are already {MAX_TIMERS} timers. Cancel some first.")
         timer = Timer(time.monotonic() + seconds, note)
@@ -55,12 +98,16 @@ class Timers:
         await self._rang(timer)
 
     def cancel(self, newest: bool = False) -> int:
+        """Only here: a timer that the background service keeps goes on there."""
+        return len(self.stop(newest))
+
+    def stop(self, newest: bool = False) -> list[Timer]:
         stopped = self.running[-1:] if newest else self.running
         self.running = self.running[:-1] if newest else []
         for timer in stopped:
             if timer.task is not None:
                 timer.task.cancel()
-        return len(stopped)
+        return stopped
 
     def told(self) -> str:
         if not self.running:
@@ -180,16 +227,29 @@ def battery(folder: Path = Path("/sys/class/power_supply")) -> str:
     return "This computer does not report a battery."
 
 
-async def do(asked: Quick, timers: Timers, status: Callable[[], str]) -> str:
+async def do(
+    asked: Quick,
+    timers: Timers,
+    status: Callable[[], str],
+    download: Callable[[], Awaitable[str]] | None = None,
+) -> str:
     match asked.kind:
         case "timer":
-            timers.start(asked.value, asked.note)
+            timer = timers.start(asked.value, asked.note)
             about = f" I will remind you: {asked.note}." if asked.note else ""
-            return f"Timer set for {spoken(asked.value)}.{about} It runs while I am open."
+            kept = await timers.keep(timer, asked.value)
+            runs = "It also runs with my window closed." if kept else "It runs while I am open."
+            return f"Timer set for {spoken(asked.value)}.{about} {runs}"
+        case "download":
+            if download is None:
+                raise QuickError("I can watch a download on Linux only.")
+            return await download()
         case "timers":
             return timers.told()
         case "timer_cancel":
-            count = timers.cancel(newest=asked.value == "last")
+            stopped = timers.stop(newest=asked.value == "last")
+            await timers.forget(stopped)
+            count = len(stopped)
             return f"Stopped {count} timer{'' if count == 1 else 's'}." if count else timers.told()
         case "volume":
             return await volume(asked.value)

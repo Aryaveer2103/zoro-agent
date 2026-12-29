@@ -15,18 +15,24 @@ drop is logged) and each waits at most DEFERRED_FOR; past that it expires and ne
 ledger's claim still makes every event run at most once. The watch keeps only the folder's current
 listing, never a history of deleted or changed files.
 
+With a `remember` file (D182, the background service) the last listing is kept on disk, so a file
+that came while nothing ran is still an event. Only the keys are kept: no file name.
+
 Scanning runs on a worker thread. The poller waits for its next look with a timed wait on an event
 (never a sleep loop) and has a floor of 30 s.
 """
 
 import asyncio
+import contextlib
 import hashlib
+import json
 import os
 from collections import OrderedDict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from zoro.autonomy.files import write_atomic
 from zoro.autonomy.scheduler import Scheduler
 from zoro.autonomy.schedules import ScheduleStore, Trigger
 from zoro.telemetry import event
@@ -92,7 +98,9 @@ class TriggerPoller:
         enabled: Callable[[], bool],
         interval_s: float = DEFAULT_INTERVAL_S,
         now: Callable[[], datetime] | None = None,
+        remember: Path | None = None,
     ):
+        self._remember = remember
         self._scheduler, self._store, self._enabled = scheduler, store, enabled
         self.interval_s = max(MIN_INTERVAL_S, interval_s)
         self._now = now or (lambda: datetime.now(UTC))
@@ -121,7 +129,11 @@ class TriggerPoller:
             current = self._watches.get(schedule_id)
             if current is None or current.spec != spec:
                 fresh = FolderWatch(spec)
-                await asyncio.to_thread(fresh.baseline)
+                known = await asyncio.to_thread(self._remembered, schedule_id, spec)
+                if known is None:
+                    await asyncio.to_thread(fresh.baseline)
+                else:
+                    fresh._seen = known
                 self._watches[schedule_id] = fresh
                 self._deferred.pop(schedule_id, None)
 
@@ -156,7 +168,35 @@ class TriggerPoller:
                     started += 1
             if not waiting:
                 del self._deferred[schedule_id]
+        if self._remember is not None:
+            await asyncio.to_thread(self._keep)
         return started
+
+    def _remembered(self, schedule_id: str, spec: Trigger) -> set[str] | None:
+        """The last listing of this very folder; None: there is none, so what is there is old."""
+        if self._remember is None:
+            return None
+        try:
+            told = json.loads(self._remember.read_bytes())[schedule_id]
+            same = told["spec"] == spec.model_dump(mode="json")
+            return {str(k) for k in told["seen"]} if same else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _keep(self) -> None:
+        """An event that still waits is not kept as seen: it must come again."""
+        assert self._remember is not None
+        data = {
+            key: {
+                "spec": watch.spec.model_dump(mode="json"),
+                "seen": sorted(watch._seen - set(self._deferred.get(key, ()))),
+            }
+            for key, watch in self._watches.items()
+        }
+        encoded = json.dumps(data).encode()
+        with contextlib.suppress(OSError):
+            if not self._remember.exists() or self._remember.read_bytes() != encoded:
+                write_atomic(self._remember, encoded)
 
     def start(self) -> None:
         if self.task is None:

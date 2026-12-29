@@ -18,10 +18,19 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from zoro.agent.state import AgentState
-from zoro.memory import privacy, scan
+from zoro.memory import privacy, scan, sorting
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.ids import check_id, new_id
-from zoro.memory.skills import MAX_PHRASES, Param, SkillDraft, SkillPlan, Step, canonical, step_line
+from zoro.memory.skills import (
+    MAX_PHRASES,
+    SORT,
+    Param,
+    SkillDraft,
+    SkillPlan,
+    Step,
+    canonical,
+    step_line,
+)
 from zoro.memory.skills import draft_from_run as draft_from_run
 from zoro.memory.trace import trace
 
@@ -90,7 +99,7 @@ def draft(state: AgentState) -> SkillDraft:
     Raises MemoryRefused when the task is not something that can be repeated."""
     base = draft_from_run(state)
     steps = [s for s in base.plan.steps if s.tool != "browser.get_page_state"]
-    if len(steps) < 2:
+    if len(steps) < 2 and steps[0].tool != SORT:
         raise MemoryRefused("A shortcut needs more than one step")
     typed = [
         str(t.record.call.arguments.get("text", ""))
@@ -151,20 +160,28 @@ def _storable(text: str) -> bool:
     )
 
 
+def _bare(step: Step) -> Step:
+    # Sorting a folder is one kind, whichever types of files were there that day (D187).
+    args = {**step.args, "rule": ""} if step.tool == SORT else step.args
+    return step.model_copy(update={"after": None, "args": args})
+
+
 def kind_of(plan: SkillPlan) -> str:
     """The same steps on the same targets, whatever was typed and wherever each run came out."""
-    bare = plan.model_copy(
-        update={"phrases": [], "steps": [s.model_copy(update={"after": None}) for s in plan.steps]}
-    )
+    bare = plan.model_copy(update={"phrases": [], "steps": [_bare(s) for s in plan.steps]})
     return hashlib.sha256(canonical(bare).encode()).hexdigest()
+
+
+def _both(old: Step, new: Step) -> Step:
+    if old.tool == SORT:
+        rule = sorting.join(str(old.args["rule"]), str(new.args["rule"]))
+        return new.model_copy(update={"args": {**new.args, "rule": rule}})
+    return old if old.after == new.after else old.model_copy(update={"after": None})
 
 
 def _merge(old: SkillPlan, new: SkillPlan) -> SkillPlan:
     """Only a result that every run had is checked later; every sentence that worked is kept."""
-    steps = [
-        a if a.after == b.after else a.model_copy(update={"after": None})
-        for a, b in zip(old.steps, new.steps, strict=True)
-    ]
+    steps = [_both(a, b) for a, b in zip(old.steps, new.steps, strict=True)]
     seen: dict[str, str] = {p.casefold(): p for p in [*new.phrases, *old.phrases]}
     return SkillPlan(params=new.params, steps=steps, phrases=list(seen.values())[:MAX_PHRASES])
 

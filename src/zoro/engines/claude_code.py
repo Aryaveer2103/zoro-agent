@@ -58,6 +58,8 @@ FOLDERS = (
     "shell-snapshots",
     "telemetry",
 )
+# While it renews its own sign-in. Nothing reads orders from a file with such a name (D189).
+LOCKS = re.compile(r"\.oauth_refresh\.lock(\.owner(\.tmp\.[0-9a-f]{1,16})?)?")
 _LIMIT = re.compile(r"\b(usage|session|weekly|rate|5-hour|opus|sonnet) limit\b", re.IGNORECASE)
 _SIGN_IN = re.compile(r"/login|not logged in|authenticat|OAuth", re.IGNORECASE)
 
@@ -123,7 +125,7 @@ class ClaudeCode:
         with contextlib.suppress(ValueError, AttributeError):
             told = json.loads(await self._ask(found, "auth", "status"))
             signed_in = told.get("loggedIn") is True
-        left = await asyncio.to_thread(orders.left, self._settings)
+        left = await asyncio.to_thread(orders.left, self._settings, LOCKS)
         return EngineStatus(
             installed=True,
             signed_in=signed_in,
@@ -170,6 +172,7 @@ class ClaudeCode:
             program=program,
             settings=self._settings,
             keep=(".credentials.json",),
+            locks=LOCKS,
             hosts=self._hosts,
             env=env,
             home_files=home,
@@ -181,7 +184,7 @@ class ClaudeCode:
         program = self.find()
         if program is None:
             raise EngineError("engine_unavailable", "Claude Code is not installed")
-        left = await asyncio.to_thread(orders.left, self._settings)
+        left = await asyncio.to_thread(orders.left, self._settings, LOCKS)
         if left:
             raise EngineError("engine_left_orders", _left(left))
         run = _Run(job, self._box(program), self._command(program, job))

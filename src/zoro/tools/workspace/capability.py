@@ -82,6 +82,10 @@ class WorkspaceCapability:
             raise WorkspaceConfigurationError(str(exc)) from exc
         return cls(_Owner(admitted))
 
+    @property
+    def folder(self) -> Path:
+        return Path(self._owner.root.final)
+
     async def __aenter__(self) -> Self:
         if self._owner.closed:
             raise ToolError("workspace_unavailable", "Workspace grant is closed")

@@ -622,7 +622,7 @@
       offerBox = kit.h("section", { class: "panel", id: "skill-offer" }, [
         kit.h("h2", { text: "I can remember my last task" }),
         kit.textOf(offer.name, kit.h("p", { class: "mtitle" })),
-        kit.h("p", { class: "help", text: offer.steps.length + " steps. A skill is a plan I follow, not a permission: every run looks at the page again, finds each target again and asks before every write." }),
+        kit.h("p", { class: "help", text: offer.steps.length + (offer.steps.length === 1 ? " step" : " steps") + ". A skill is a plan I follow, not a permission: every run looks at the page again, finds each target again and asks before every write." }),
         kit.h("div", { class: "task-controls" }, [
           button("Review and save…", function () {
             ask("skill.propose").then(function (answer) {

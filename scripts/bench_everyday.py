@@ -116,6 +116,7 @@ async def one(
         return {
             "task": task.id,
             "passed": bool(state.final_result) and bool(task.check(outcome)),
+            "false_done": state.status.value == "completed" and not task.check(outcome),
             "status": state.status.value,
             "why": state.failures[-1].code if state.failures else None,
             "calls": state.model_calls,
@@ -168,6 +169,7 @@ async def main() -> None:
     totals = [r["tokens_in"] + r["tokens_out"] for r in rows if r["tokens_in"] is not None]
     print(
         f"passed {sum(r['passed'] for r in rows)}/{len(rows)}, "
+        f"false done {sum(r['false_done'] for r in rows)}, "
         f"calls {sum(r['calls'] for r in rows)}, "
         f"tokens {sum(totals)}{'' if len(totals) == len(rows) else ' (some unknown)'}, "
         f"median time {statistics.median(r['seconds'] for r in rows):.1f} s"

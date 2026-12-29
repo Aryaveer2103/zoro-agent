@@ -104,6 +104,8 @@ def around(text: str, words: str, *, room: int = 200, most: int = 8) -> str:
         parts.append(f"[{begin}] {text[begin:end].strip()}")
         start = end
     if not parts:
+        if len(text) >= MAX_PAGE_TEXT_CHARS:  # Never claimed about a part that was not read.
+            return f"[not in the first {len(text):,} characters; the page is longer]"
         return "[these words are not on the page]"
     more = low.count(wanted, start)
     return "\n".join(parts) + (f"\n[{more} more places]" if more else "")

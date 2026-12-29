@@ -3,7 +3,7 @@ from typing import Literal, Protocol
 from zoro.contracts import Picture
 from zoro.tools.browser.page_state import DownloadResult, PageView
 
-MAX_PAGE_TEXT_CHARS = 200_000
+MAX_PAGE_TEXT_CHARS = 2_000_000  # A long specification has half a million (D186).
 
 
 class BrowserBackend(Protocol):

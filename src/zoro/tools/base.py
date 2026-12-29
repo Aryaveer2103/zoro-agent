@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field, JsonValue, ValidationError
 
-from zoro.contracts import JsonObject, Model, Picture
+from zoro.contracts import JsonObject, Model
 from zoro.policy.risk import ActionRisk
 
 
@@ -159,10 +159,10 @@ class Tool[Args: BaseModel, Result: BaseModel]:
             if not isinstance(result, self.result):
                 raise ToolError("invalid_result", "Tool returned an unexpected result type")
             # A subclass of the declared result is revalidated against its own strict schema.
-            # A picture is left out of every dump (D142), so it is handed over by itself.
-            picture = getattr(result, "picture", None)
-            seen = {"picture": picture} if isinstance(picture, Picture) else {}
-            return type(result).model_validate({**result.model_dump(), **seen})
+            # What is left out of every dump (a picture, D142) is handed over by itself.
+            fields = type(result).model_fields.items()
+            apart = {name: getattr(result, name) for name, field in fields if field.exclude}
+            return type(result).model_validate({**result.model_dump(), **apart})
 
         display = self.approval_display(args) if self.approval_display is not None else None
         return PreparedCall(self.spec(), execute, display)

@@ -13,9 +13,11 @@ import subprocess
 import time
 import zlib
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from zoro.desktop.backend import DesktopError, RawNode, RawTree, RawWindow, RuntimeId
+from zoro.desktop.bundle import Bundle, Ref
 from zoro.desktop.compositor import Compositor, Window, covering, detect
 from zoro.desktop.geometry import Monitor, Rect, contains, overlaps
 from zoro.desktop.keys import NAMED, Stroke
@@ -47,6 +49,7 @@ _PRESS = ("click", "press", "activate", "jump", "open", "push", "toggle", "selec
 _TEXTUAL = frozenset({"text", "entry", "password text", "terminal", "paragraph", "label"})
 _PLAIN = frozenset({"panel", "filler", "section", "scroll pane", "viewport", "unknown"})
 _MAX_VISITS = 1500
+_ROW = 64  # Neighbours that are asked for together.
 MAX_PICTURE = 1280
 _TIMEOUT_MS = 1500
 _KEYSYMS = {
@@ -92,6 +95,19 @@ def _rank(uid: int) -> int:
     return 1 if uid == 0 else 0
 
 
+@dataclass(eq=False)
+class _Seen:
+    """A control that is showing, as far as it was asked for."""
+
+    ref: Ref
+    path: tuple[int, ...]
+    flags: int
+    group: list["_Seen"]  # Its neighbours: they are read together.
+    node: RawNode | None = None
+    role: str = ""
+    below: list[Ref | None] | None = None
+
+
 class AtspiBackend:
     def __init__(self, compositor: Compositor | None = None) -> None:
         self._compositor = compositor or detect()
@@ -110,6 +126,7 @@ class AtspiBackend:
             raise DesktopError("desktop_unavailable", "The accessibility bus is not running")
         Atspi.set_timeout(_TIMEOUT_MS, _TIMEOUT_MS)
         self._root: Any = Atspi.get_desktop(0)
+        self._bundle = Bundle(_TIMEOUT_MS / 1000)
 
     # Windows.
 
@@ -203,32 +220,45 @@ class AtspiBackend:
     def _rid(self, path: tuple[int, ...], node: Any) -> RuntimeId:
         return (*path, zlib.crc32(str(node.path).encode()))
 
-    def _node(self, node: Any, path: tuple[int, ...], window: Window) -> RawNode:
-        states, role = node.get_state_set(), str(node.get_role_name())
-        kind = self._a.StateType
+    def _raw_node(
+        self,
+        path: tuple[int, ...],
+        ref: Ref,
+        window: Window,
+        flags: int,
+        known: tuple[int, str, list[str]],
+        extents: tuple[int, int, int, int] | None,
+        actions: list[str],
+    ) -> tuple[RawNode, str]:
+        """One control from its raw answers, and the toolkit's own word for its role."""
+        kind, (number, name, faces) = self._a.StateType, known
+        try:
+            role = str(self._a.role_get_name(number))
+        except (TypeError, ValueError):  # A number this library does not know.
+            role = "unknown"
 
         def on(state: Any) -> bool:
-            return bool(states.contains(state))
+            return bool(flags >> int(state) & 1)
 
         box: Rect = (window.rect[0], window.rect[1], window.rect[0], window.rect[1])
-        if node.get_component_iface() is not None:
-            r = self._a.Component.get_extents(node, self._a.CoordType.WINDOW)
-            left, top = window.rect[0] + r.x, window.rect[1] + r.y
-            box = (left, top, left + max(0, r.width), top + max(0, r.height))
+        if extents is not None:
+            x, y, width, height = extents
+            left, top = window.rect[0] + x, window.rect[1] + y
+            box = (left, top, left + max(0, width), top + max(0, height))
         password = role == "password text"
         found: list[str] = []
-        pressable = self._press_index(node) is not None
+        pressable = any(wanted in actions for wanted in _PRESS)
         if role in _TOGGLES and pressable:
             found.append("toggle")
         elif role in _SELECTABLE and on(kind.SELECTABLE):
             found.append("select")
-        elif on(kind.EXPANDABLE) and self._actions(node):
+        elif on(kind.EXPANDABLE) and actions:
             found.append("expand")
         elif pressable and role not in _TEXTUAL:
             found.append("invoke")
-        if on(kind.EDITABLE) and node.get_editable_text_iface() is not None:
+        if on(kind.EDITABLE) and "EditableText" in faces:
             found.append("value")
-        if role in _TEXTUAL and not password and node.get_text_iface() is not None:
+        if role in _TEXTUAL and not password and "Text" in faces:
             found.append("text")
         marks: list[str] = []
         if role in _TOGGLES:
@@ -239,10 +269,10 @@ class AtspiBackend:
             marks.append("expanded" if on(kind.EXPANDED) else "collapsed")
         if on(kind.SELECTED):
             marks.append("selected")
-        return RawNode(
-            runtime_id=self._rid(path, node),
+        node = RawNode(
+            runtime_id=(*path, zlib.crc32(ref.path.encode())),
             role=_ROLES.get(role, role.replace(" ", "")[:30] or "custom"),
-            name=node.get_name() or "",
+            name=name,
             automation_id="",
             enabled=on(kind.SENSITIVE) or on(kind.ENABLED),
             focused=on(kind.FOCUSED),
@@ -253,44 +283,98 @@ class AtspiBackend:
             actions=tuple(found),
             states=tuple(marks),
         )
+        return node, role
 
-    def _walk(
-        self, hwnd: int, max_depth: int, notes: set[str]
-    ) -> Iterator[tuple[Any, RawNode, str]]:
-        """Pre-order over what is showing. `notes` learns why the walk was cut short."""
-        top, window = self._top(hwnd)
-        stack: list[tuple[Any, tuple[int, ...]]] = [(top, ())]
+    def _read(self, wanted: list["_Seen"], window: Window) -> None:
+        """Everything about these controls, in two bundles."""
+        wanted = [w for w in wanted if w.node is None]
+        details = self._bundle.details([w.ref for w in wanted])
+        having = [(w, d) for w, d in zip(wanted, details, strict=True) if d is not None]
+        placed = [w for w, d in having if "Component" in d[2]]
+        acting = [w for w, d in having if "Action" in d[2]]
+        extents = dict(
+            zip(map(id, placed), self._bundle.extents(w.ref for w in placed), strict=True)
+        )
+        actions = dict(
+            zip(map(id, acting), self._bundle.actions([w.ref for w in acting]), strict=True)
+        )
+        for seen, known in having:
+            seen.node, seen.role = self._raw_node(
+                seen.path, seen.ref, window, seen.flags, known,
+                extents.get(id(seen)), actions.get(id(seen), []),
+            )  # fmt: skip
+
+    def _ref(self, node: Any) -> Ref:
+        return Ref(str(node.app.bus_name), str(node.path))
+
+    def _walk(self, top: Any, max_depth: int, notes: set[str]) -> Iterator["_Seen"]:
+        """Pre-order over what is showing. `notes` learns why the walk was cut short. Children are
+        asked for in bundles, no more than the walk may still visit."""
+        root = self._ref(top)
+        flags = self._bundle.states([root])[0]
+        if flags is None:
+            return
+        stack: list[_Seen | list[tuple[Ref, tuple[int, ...]]]] = [_Seen(root, (), flags, [])]
         visits = 0
+        shown = int(self._a.StateType.SHOWING)
         while stack:
-            node, path = stack.pop()
+            seen = stack.pop()
+            if isinstance(seen, list):  # The rest of a long row, not asked for yet.
+                stack.extend(reversed(self._some(seen, shown)))
+                continue
             visits += 1
             if visits > _MAX_VISITS:
                 notes.add("nodes")
                 return
-            try:
-                if path and not self._shown(node):
-                    continue
-                yield node, self._node(node, path, window), str(node.get_role_name())
-                below = [(child, (*path, index)) for index, child in self._children(node)]
-            except self._errors:
-                continue  # It vanished while being read.
-            if below and len(path) >= max_depth:
+            yield seen
+            if seen.below is None:  # Its neighbours will be asked next: all in one go.
+                near = [s for s in seen.group if s.path >= seen.path] or [seen]
+                rows = self._bundle.children([s.ref for s in near], _MAX_VISITS)
+                for one, row in zip(near, rows, strict=True):
+                    one.below = row
+            below = seen.below or []
+            if below and len(seen.path) >= max_depth:
                 notes.add("depth")
                 continue
-            stack.extend(reversed(below))
+            stack.append([(c, (*seen.path, n)) for n, c in enumerate(below) if c is not None])
+
+    def _some(self, row: list[tuple[Ref, tuple[int, ...]]], shown: int) -> list[Any]:
+        part, rest = row[:_ROW], row[_ROW:]
+        flags = self._bundle.states([ref for ref, _ in part])
+        group: list[_Seen] = []
+        for (ref, path), known in zip(part, flags, strict=True):
+            if known is not None and known >> shown & 1:
+                group.append(_Seen(ref, path, known, group))
+        return [*group, rest] if rest else list(group)
 
     def tree(self, hwnd: int, max_nodes: int, max_depth: int) -> RawTree:
+        top, window = self._top(hwnd)
         nodes: list[RawNode] = []
-        seen, notes = 0, set[str]()
-        for _, node, role in self._walk(hwnd, max_depth, notes):
-            seen += 1
-            if role in _PLAIN and not node.name and not node.actions:
+        count, notes = 0, set[str]()
+        for seen in self._walk(top, max_depth, notes):
+            if seen.node is None:
+                self._read([s for s in seen.group if s.path >= seen.path] or [seen], window)
+            node = seen.node
+            if node is None:
+                continue  # It vanished while being read.
+            count += 1
+            if seen.role in _PLAIN and not node.name and not node.actions:
                 continue  # A layout box says nothing; its children keep their place and depth.
             if len(nodes) >= max_nodes:
                 notes.add("nodes")
                 break
             nodes.append(node)
-        return RawTree(tuple(nodes), seen, tuple(sorted(notes, reverse=True)))
+        return RawTree(tuple(nodes), count, tuple(sorted(notes, reverse=True)))
+
+    def _node(self, node: Any, path: tuple[int, ...], window: Window) -> RawNode | None:
+        """One control, live."""
+        ref = self._ref(node)
+        flags = self._bundle.states([ref])[0]
+        if flags is None:
+            return None
+        seen = _Seen(ref, path, flags, [])
+        self._read([seen], window)
+        return seen.node
 
     def _resolve(self, hwnd: int, runtime_id: RuntimeId) -> tuple[Any, RawNode] | None:
         node, window = self._top(hwnd)
@@ -306,7 +390,8 @@ class AtspiBackend:
             node.clear_cache_single()
             if self._rid(path, node) != runtime_id:
                 return None
-            return node, self._node(node, path, window)
+            found = self._node(node, path, window)
+            return (node, found) if found is not None else None
         except self._errors:
             return None
 
@@ -369,14 +454,25 @@ class AtspiBackend:
             self._a.Component.grab_focus(node)
         except self._errors:
             return False
-        return self._until(lambda: self.focused() == (hwnd, runtime_id))
+        # The one control is watched; the caller then checks the whole window once.
+        return self._until(lambda: self._has_focus(node))
 
     def focused(self) -> tuple[int, RuntimeId] | None:
         front = self.foreground()
         if not front:
             return None
-        found = [n.runtime_id for _, n, _ in self._walk(front, 40, set()) if n.focused]
-        return (front, found[-1]) if found else None  # The deepest focused object.
+        top, _ = self._top(front)
+        flag, last = int(self._a.StateType.FOCUSED), None
+        for seen in self._walk(top, 40, set()):
+            if seen.flags >> flag & 1:
+                last = seen  # The deepest focused object.
+        if last is None:
+            return None
+        return front, (*last.path, zlib.crc32(last.ref.path.encode()))
+
+    def _has_focus(self, node: Any) -> bool:
+        flags = self._bundle.states([self._ref(node)])[0]
+        return flags is not None and bool(flags >> int(self._a.StateType.FOCUSED) & 1)
 
     def hit(self, hwnd: int, runtime_id: RuntimeId, x: int, y: int) -> str | None:
         """The name under the point if a click there surely lands in this element, else None."""
@@ -387,10 +483,19 @@ class AtspiBackend:
         width, height = window.rect[2] - window.rect[0], window.rect[3] - window.rect[1]
         if abs(box.width - width) > 2 or abs(box.height - height) > 2:
             return None  # The app draws its own shadow, so its coordinates are shifted.
-        under = [n for _, n, _ in self._walk(hwnd, 40, set()) if contains(n.rect, x, y)]
-        if not under:
+        everything = list(self._walk(top, 40, set()))
+        under: list[_Seen] = []
+        for seen, box in zip(
+            everything, self._bundle.extents(s.ref for s in everything), strict=True
+        ):
+            if box is not None:
+                left, up = window.rect[0] + box[0], window.rect[1] + box[1]
+                if contains((left, up, left + max(0, box[2]), up + max(0, box[3])), x, y):
+                    under.append(seen)
+        self._read(under[-1:], window)
+        if not under or under[-1].node is None:
             return None
-        last, path = under[-1], tuple(runtime_id[:-1])
+        last, path = under[-1].node, tuple(runtime_id[:-1])
         if last.runtime_id == runtime_id:
             return last.name
         inert = set(last.actions) <= {"text"}  # A label inside it, not another control.
@@ -500,3 +605,4 @@ class AtspiBackend:
 
     def close(self) -> None:
         self._root = None
+        self._bundle.close()

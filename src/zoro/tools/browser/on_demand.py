@@ -69,6 +69,9 @@ class OnDemandBrowser:
 
         return call
 
+    async def doubts(self) -> list[str]:
+        return [] if self._now is None else list(await self._now.doubts())
+
     async def invalidate_snapshot(self) -> None:
         if self._now is not None:
             await self._now.invalidate_snapshot()

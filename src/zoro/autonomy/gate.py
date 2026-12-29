@@ -34,7 +34,11 @@ from zoro.agent.decisions import Finish, NextAction, Stop
 from zoro.agent.state import AgentState
 from zoro.autonomy.config import GateRules
 from zoro.contracts import Model, Usage, exception_chain
-from zoro.intelligence.generative.base import GenerationRequest, GenerativeModelProvider
+from zoro.intelligence.generative.base import (
+    GenerationRequest,
+    GenerativeModelProvider,
+    ProviderError,
+)
 from zoro.intelligence.generative.writing import not_an_answer
 from zoro.persona import templates
 from zoro.policy.approvals import _DIRECTION, PendingApproval, resolve_target
@@ -45,6 +49,8 @@ from zoro.tools.registry import ToolRegistry
 MAX_GOAL = 2000
 CHECK_TIMEOUT_S = 20.0
 MAX_REASON = 300
+# A subscription's own program is not a plain model (D174), so it cannot be the second opinion.
+NEEDS_A_MODEL = "It needs an API key, ChatGPT or a model on this computer beside your subscription"
 PATH_LIMIT = 128
 _CACHE = 256
 _TASKS = 64
@@ -425,11 +431,12 @@ class WriteGate:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            text = (
-                "The check did not finish"
-                if isinstance(exc, TimeoutError)
-                else ("The check could not be completed (" + exception_chain(exc) + ")")
-            )
+            if isinstance(exc, TimeoutError):
+                text = "The check did not finish"
+            elif isinstance(exc, ProviderError) and exc.code == "engine_only":
+                text = NEEDS_A_MODEL
+            else:
+                text = "The check could not be completed (" + exception_chain(exc) + ")"
             return GateOutcome(
                 strict,
                 False,

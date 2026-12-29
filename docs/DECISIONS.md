@@ -1,5 +1,151 @@
 # Architectural decisions
 
+## 2026-12-29: D191 The person's own Claude Code beside Zoro is no alarm
+
+Claude Code locks its history for a moment whenever the person writes something in it. The lock appears in the settings
+folder that both share, so using Claude Code and Zoro at the same time switched the engine off. A `NAME.lock` beside a
+file that is there is now passed over, but only while it is empty: it cannot hold orders. With anything inside, without
+such a file, or under any other name it still stops the program, and it is checked again at the end of the task.
+
+## 2026-12-29: D190 The card says why the write check cannot run beside a subscription
+
+A subscription's own program is not a plain model (D174), so with nothing else set up the write check cannot run. The card
+said "The check could not be completed (ProviderError)". It now says that an API key, ChatGPT or a model on this computer is
+needed. Nothing else changes: the check only advises by default, and when set to refuse it still refuses without an answer.
+
+## 2026-12-29: D189 The program's own renewal is no alarm, and a shortcut counts no model call
+
+Claude Code renews its sign-in every few hours. For that it makes `.oauth_refresh.lock` and an owner file beside it in its
+settings folder. Zoro took them for something new that could give orders (D181), stopped the program in the middle and kept
+it switched off. It happened in a measured run and would have happened to everyone. Exactly these names now count as the
+program's own: they are not covered, so it can take a stale one away. `.oauth_refresh.lock.json` or any other new name
+still stops it. Zoro does not read these files.
+
+A receipt counted each step of a shortcut as a model call with unknown tokens. Zoro's own steps report `model_calls=0`;
+the receipt, the fuel gauge and the daily limit now count only real calls.
+
+## 2026-12-29: D188 What a fresh review found in alpha.4
+
+One reviewer attacked what is new. Each finding has a test that failed first (`tests/test_review_alpha4_*.py`).
+
+- **A take over could be lost** when the model streamed a first step: the early step used the pause itself to ask whether
+  there is one. It now only asks (`taken_over`). Without an answer to that question nothing starts early.
+- **"Only when this page changes" never worked** with the real web tool: the test had its own tool with another argument
+  name. The test now uses the real one. A lost connection is no change, and the whole text counts, not its start.
+- **Take over of the window's task** also answered a job's card with no. A job's card is left alone.
+- **Records of a running job** could be wiped, and it was listed as unfinished. While a job runs, no such card opens, and a
+  job that starts closes an open one.
+- **Two jobs on the same files:** a bind mount of a part of a folder is now recognised through the mount table, and the
+  window's folder is reserved while it is being opened.
+- **A call cut off by a time limit** counts for the day, by its size.
+- **Typing that opens another page** was told as failed. The field is now remembered before typing.
+- Smaller: the service waits longer each time a job plans nothing (60 s up to 1 h); the settings file keeps what another
+  program changed; a timer is told once; an unknown control no longer hides an app's window; an early step is over before
+  an answer counts; a job is stopped once, not twice; nothing starts while changes are taken back; an answer in plain words
+  is decoded, and refused when cut off; the time limit of an app reading holds when other messages keep coming.
+
+Also since then: an answer sent with the last change (D178) cites the sources whose IDs it names. Before, only the change
+was cited, so a right report counted as unproven.
+
+## 2026-12-29: D187 A sorted folder becomes a rule, and an answer may say why a page failed
+
+**Sorting.** Moving files could not be repeated without a model, because a plan names the files of one day. Now
+the rule behind it can: each file type into its folder.
+
+- It is learned only when the listing that the model had seen proves it: at least two files, all files of each of these
+  types went to one folder under their own names, and the person named none of the files. Everything else is refused.
+- A repeat lists the folder again and makes a new plan from the rule. It is an ordinary `workspace.organise` call with
+  the same card, the same checks and the same undo. Other types stay. A taken name goes to the model.
+- Only the rule is stored, no file name. A step accepts nothing but this rule, also from a plugin.
+- Sorting the same folder is one kind of task, whichever types were there. Rules are joined; the newer one wins.
+
+**A right answer was refused.** After a failed page, an answer may state only numbers that a result shows (D129.3).
+"The daily page gave HTTP 500, so I used the weekly one" was refused for its 500. Zoro reported that number itself, so
+it may be named: only as an HTTP status, only when a later look succeeded, and as often as it really happened. "Both
+pages gave HTTP 500" after one failure is still refused.
+
+## 2026-12-29: D186 What twenty tasks from real life changed
+
+- **No claim about what was not read.** Page text is read up to 2,000,000 characters. If a page is longer, a search
+  that finds nothing says so instead of "not on the page".
+- **A link to a section** (`#place`) of a long page shows the text at that place and only 400 characters of the start.
+- **The main text** is `main`; without one a single `article`; with several articles the smallest part that holds them all.
+- **Searching a page** (`browser.extract_text`) is offered together with opening one. It cost an extra call before.
+- **"It is not there" is an answer.** The description of `fail` says so.
+- **The payment rule stays.** It also refuses to tick a to-do called "Pay rent". Telling a list from a payment by its
+  words is not safe enough. The person ticks it.
+
+## 2026-12-29: D185 Up to three jobs, one line for their questions
+
+The window's own task stays as it was. At most two jobs run beside it (`shell/jobs.py`), each through the same
+`run_goal`, policy, write check, journal and receipt, in a session of its own.
+
+- **What there is once is not shared.** Only the window's task has the desktop, the clipboard, the person's browser
+  profile, the program sandbox and tool servers. A job has a hidden browser of its own and, if the person picks one,
+  a folder. A folder that is the same as, inside or around one in use is refused, also through a link.
+- **One card at a time**, first come, first shown. The expiry starts when the card is shown. An answer still counts only
+  for the call on the screen, the 600 ms guard applies to each new card, and voice still cannot approve.
+- **A second job always asks.** Autopilot and Full are for the window's task.
+- **Trouble stays inside.** An error, a stop, the token limit or a session that does not open ends that job only. Its
+  text is class names or Zoro's own words.
+- **While a job runs** the model, the keys and Rewind stay as they are, and unattended work waits.
+- Small tasks are not split between helpers. The jobs do not know of each other.
+
+## 2026-12-29: D184 Bundled questions to app windows; what stays as it is
+
+- **Reading a window.** libatspi asks one small question at a time. `desktop/bundle.py` sends up to 256 of the same
+  questions at once over a connection of its own (jeepney, which Zoro already uses). It only reads; pressing, filling
+  and the pointer stay with libatspi. An answer of another shape than asked for counts as none, a silent app is an
+  error and never an empty window, and nothing is kept between two readings.
+- **One control, live.** Before typing, the focus is awaited on the one control; the whole window is then checked once.
+- **Connections** to a model stay open for 120 s instead of 5 s: about 0.1 s less for each later call here. The browser,
+  the app reader and the engine's program were already kept for the whole job.
+- **A refused answer in plain words** under the made-up name "answer" is read as an answer without evidence, only when
+  it is complete. It is checked like any other answer and gives no power.
+- **Not done, with the reason.** "Prepare the next step while checking whether it is done": Zoro asks no model for that
+  check. It is code of a few milliseconds, so there is no waiting time to use. The short pauses after the pointer or
+  the keyboard moves (30 to 80 ms) stay, because Wayland does not say when an app has taken them.
+
+## 2026-12-29: D183 Act or wait, an early first step, and a look before "done"
+
+Before, Zoro read a page at the instant after a click. On most sites the answer comes a moment later, so the
+model saw the old page and needed another call. Now code waits, but only while something really happens:
+
+- **Wait for the change.** After an action the page is watched until nothing a reader would notice has changed
+  for 60 ms and no answer that it asked for since is under way, for 2 s at most. A node that changes again and
+  again (a clock, a cursor) counts three times and then no more; videos and canvases never count. At the limit
+  the view says that the page was still loading. After opening a page this applies only when it shows almost
+  nothing, because many sites never stop loading.
+- **The first step of a plan starts while the model still writes.** Only a read that policy allows without a
+  card, whose address carries nothing out, that is not a repeat, and only when the person has not taken over.
+  The whole answer is checked as before. If it is invalid, the model hears which step already ran; if it is
+  another plan, the reading stays in the record as an extra look. A change is never started early.
+- **Before "done", one look for something against it**: the page still loads, a field that Zoro filled is
+  marked as wrong, or a required field beside it is empty. In fixed words, once per task, never page text.
+- **Typing is read back** in the page. The view says if the field is empty or holds something else; what it
+  holds is not told.
+
+## 2026-12-29: D182 Routines with the window closed
+
+The service of D180 now starts `zoro.background.job`: one look at what is due, then the end. Off by default.
+
+- **The rules are those of the window**: only the tools of the routine's scope, reads only, every change is
+  kept as a proposal, at most once per time slot. The desktop, the clipboard and the person's own browser
+  profile do not exist there. A subscription program is refused, as in D173.
+- **Two programs, one folder.** Every file job holds a kernel lock, and the ledger is read again when the
+  other program changed it. A claim names its program (number and start time): only when that program is gone
+  does it count as interrupted, and it is never run again. While the window is open the service starts nothing.
+- **A daily limit** (200,000 tokens at first, for all routines together, also in the window). A run takes its
+  allowance before it starts and gives back the rest, so a crash can only make the day smaller.
+- **"Only when this page changes"**: code reads the page and compares a hash. The first look is the baseline.
+  A change is marked as told only after a successful run, so a full limit or a lost network loses nothing.
+- **A new file while nothing ran** is still seen: the last listing is kept on disk, as hashes.
+- **"When the download is finished, tell me"** and timers are waits without a model. Whoever takes one off the
+  list tells the person, so the window and the service never both do.
+- The systemd user service is one file, written after a card and removed by the same switch, `zoro background
+  off` or the uninstaller. It needs no root. If it does not start, the switch stays off and says why.
+- The visible browser window is not closed after idle time: the person may be reading in it.
+
 ## 2026-12-29: D181 What the review before alpha.3 changed
 
 A fresh reviewer attacked everything since alpha.2 with working probes. Each finding became a failing test

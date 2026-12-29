@@ -222,8 +222,11 @@ def main():
     )
     with tempfile.TemporaryDirectory(prefix="zoro-first-word-") as temporary:
         rows = asyncio.run(measure(args, stt, tts, temporary))
-    times = [r["first word ms"] for r in rows if r["first word ms"]]
+    # "That did not work" is spoken too, but it is no answer: only answered questions count.
+    answered = [r for r in rows if r["status"] == "completed"]
+    times = [r["first word ms"] for r in answered if r["first word ms"]]
     result = {"model": args.model, "recognition on": stt.device, "runs": len(rows)}
+    result["answered"] = len(answered)
     if times:
         result |= {"median ms": statistics.median(times), "slowest ms": max(times)}
         result["under 2 s"] = f"{sum(t < 2000 for t in times)} of {len(rows)}"

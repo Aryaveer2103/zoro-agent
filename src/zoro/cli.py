@@ -343,6 +343,11 @@ def main() -> None:
 
         plugin(sys.argv[2:])
         return
+    if sys.argv[1:2] == ["background"]:
+        from zoro.background.cli import main as background
+
+        background(sys.argv[2:])
+        return
     if sys.argv[1:2] == ["drill"]:
         from zoro.drill import main as drill
 

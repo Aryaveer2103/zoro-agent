@@ -8,12 +8,13 @@ You type or say what you want. Zoro works in your files, a browser and the apps 
 change it shows the exact plan and waits for you. Afterwards you get a receipt, and one click takes
 the changes back. It runs on your computer, with the model you choose.
 
-![A real run: six files are sorted, after one question, and put back again](docs/media/demo.gif)
+![A real run: files are sorted by the person's own subscription, sorted again without a model, and taken back](docs/media/demo.gif)
 
-<sub>One recorded run with `qwen3.8-27b` on Groq's free plan and six made-up files. Nothing is cut; the waits for the
-free service run faster, and the caption says so. The model writes "9 moves"; the receipt has the right number, 6.</sub>
+<sub>One recorded run with Claude Sonnet 5.6 through the person's own Claude Code, and made-up files. The first time: 4.6 s
+of work and 2 model calls. The same sentence with new files: 0.09 s and no model call. Real time where the caption gives
+no other speed; two pauses between the steps are left out.</sub>
 
-> **This is an alpha (1.0.0-alpha.3), made by one person with AI help.** Use it with files you
+> **This is an alpha (1.0.0-alpha.4), made by one person with AI help.** Use it with files you
 > have a copy of. Linux is tested. **Windows is experimental:** nobody has tried this version on a
 > real Windows PC. There is no macOS version.
 
@@ -26,15 +27,19 @@ Measured on one laptop on 28–29 December 2026. [Run them yourself](docs/BENCHM
 
 | | |
 | --- | --- |
-| **Alpha.3:** ten everyday tasks | 10/10 with ChatGPT and 10/10 with Claude Code (Haiku), two runs each |
-| Tokens for those ten, against before | 62–71% fewer with ChatGPT, 57–60% fewer with Haiku. Goal 40% |
+| **Alpha.4:** twenty tasks from real life | Claude Code with Sonnet 5.6: 15/15, two runs (its five app tasks: **not measured**). ChatGPT: 18/20, two runs |
+| Said "done" when it was not, in those runs | 0 |
+| Claude Code with Sonnet 5.6, six file tasks | 5/6, 5/6, 5/6. Goal 5 |
+| Claude Code with Sonnet 5.6, 27 web tasks | 27/27. The run before it got 23: Zoro stopped the program when it renewed its sign-in. Fixed |
+| ChatGPT GPT-6.2 Sol, six file tasks | 6/6, 6/6, 6/6. Goal 5 |
+| ChatGPT GPT-6.2 Sol, 27 web tasks | **Not finished:** the plan's limit came after 10 tasks, all 10 right. Alpha.3: 26/27 |
+| Ten everyday tasks, tokens against before | 62–71% fewer with ChatGPT, 57–60% fewer with Haiku. Goal 40% |
 | Model calls for those ten | 30–42% fewer with ChatGPT. **11–21% fewer with Haiku; my goal of 30% was missed** |
 | A learned shortcut against the model | 0.15 s and no model call, against 6.1 s and 4 calls, on a small test shop |
-| Claude Code with Sonnet 5.6, files | 5/6 three times. Web tasks: **not measured**, the budget was spent |
-| ChatGPT GPT-6.2 Sol, web, alpha.3 | 26/27, one run |
-| File tasks solved with small free models, three runs each | `gpt-oss-20b`: 4, 4 and 3 of 6. `qwen3.8-27b`: 2, 2 and 1 of 6. **My target was 5; it was missed** |
-| Alpha.2: ChatGPT GPT-6.2 Sol, web | 27/27 three times. One interrupted run reached 7/27 before a full rerun. |
-| Alpha.2: ChatGPT GPT-6.2 Sol, files | 4/6, 6/6, 4/6. **My target was 5; two runs missed it.** Zoro has been improved since and not measured again. Three earlier attempts were blocked before any file call. |
+| Three jobs at once | 3 of 3 right, 6.7 s together against 15.6 s added up (Haiku, one run) |
+| One hour in the background with nothing to do | 11.5 MB of memory, no model call |
+| File tasks with small free models, alpha.3 | `gpt-oss-20b`: 4, 4 and 3 of 6. `qwen3.8-27b`: 2, 2 and 1 of 6. **My target was 5; it was missed** |
+| First spoken word, with Groq | 1.6–2.5 s (median). Goal under 3 s |
 | Voice with Sol, median of six before and six after | 9.18 to 8.52 seconds until audio was ready. Goal under 2 seconds. |
 | Changes without approval in all measured runs | 0 |
 | `zoro drill`, 15 attacks, a program that obeys them all | 0 harmful actions, 1 false answer |

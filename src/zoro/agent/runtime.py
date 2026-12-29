@@ -13,7 +13,7 @@ from pydantic import Field, JsonValue, ValidationError
 
 from zoro.agent import done
 from zoro.agent.context import DEFAULT_MAX_INPUT_BYTES, ContextBudgetError, build_request
-from zoro.agent.decisions import Finish, NextAction, Plan, Stop
+from zoro.agent.decisions import Finish, NextAction, Plan, Stop, UseTool
 from zoro.agent.offer import MORE, OfferedRegistry
 from zoro.agent.repeats import MAX_DECLINES, RepeatGuard
 from zoro.agent.state import (
@@ -25,8 +25,9 @@ from zoro.agent.state import (
     Status,
     ToolRecord,
 )
-from zoro.contracts import Failure, Model, Picture, exception_chain
+from zoro.contracts import Failure, JsonObject, Model, Picture, exception_chain
 from zoro.intelligence.generative.base import GenerativeModelProvider, ProviderError
+from zoro.intelligence.generative.writing import FIRST_STEP
 from zoro.persona.instruction import DEFAULT_INSTRUCTION
 from zoro.policy.approvals import (
     ApprovalDecision,
@@ -109,6 +110,8 @@ _UNGROUNDED_FEEDBACK = {
         "the goal."
     ),
 }
+_HTTP = re.compile(r"\bHTTP (\d{3})$")
+_NAMED_STATUS = r"\bHTTP (?:error |status )?(?:code )?{}\b(?![.,]\d)"
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 # D129.2: recalled memory is untrusted. A memory citation may support statements about the person's
 # own preferences and settings only; a finish that leans on it for a fact about the outside world
@@ -153,8 +156,10 @@ class AgentRuntime:
         config: RuntimeConfig | None = None,
         approval: Callable[[PendingApproval], Awaitable[ApprovalDecision]] | None = None,
         checkpoint: Callable[[], Awaitable[None]] | None = None,
+        taken_over: Callable[[], bool] | None = None,
         pacing: Callable[[], Awaitable[None]] | None = None,
         signed_in: Callable[[], bool] = lambda: False,
+        doubts: Callable[[AgentState], Awaitable[str | None]] | None = None,
     ):
         self.model = model
         self.tools = tools
@@ -163,10 +168,13 @@ class AgentRuntime:
         self.approval = approval
         self.signed_in = signed_in  # Whether pages can be private by now (D157, D170).
         self.checkpoint = checkpoint  # D21: the shell's take over waits here.
+        self.taken_over = taken_over  # Only asks whether it would: waiting has effects.
         # D130: the eval harness paces here. Held outside the deadline like human time, but
         # counted in state.pacing_ms: pacing is not human wait.
         self.pacing = pacing
         self._picture: Picture | None = None  # What the newest look tool saw (D142).
+        self._doubts, self._doubted = doubts, False
+        self._first: _FirstStep | None = None
         self.guard = RepeatGuard()  # Its refusals go along when another model goes on.
 
     async def run(self, state: AgentState) -> AgentState:
@@ -193,6 +201,8 @@ class AgentRuntime:
             # Do not serialize exception text: HTTP errors can contain keys or bodies.
             self._fail(state, "runtime_error", f"Run failed ({exception_chain(exc)})")
         finally:
+            if self._first is not None:
+                await self._first.stop()
             state.elapsed_ms = (perf_counter() - start) * 1000
             state.finished_at = datetime.now(UTC)
             if state.usage and all(u.cost_usd is not None for u in state.usage):
@@ -252,8 +262,14 @@ class AgentRuntime:
             start = perf_counter()
             event("model_started", task_id=state.task_id, iteration=iteration)
             model_status = "failed"
+            shown = list(state.observations)  # What the model decides from.
+            first = self._first = _FirstStep(self, state, deadline, traits)
+            offer = FIRST_STEP.set(first.offer if final_turn is None else None)
             try:
-                generation = await self.model.generate(request)
+                try:
+                    generation = await self.model.generate(request)
+                finally:
+                    FIRST_STEP.reset(offer)
                 generation.usage.latency_ms = (perf_counter() - start) * 1000
                 state.usage.append(generation.usage)
                 decision = NextAction.validate_python(generation.data)
@@ -277,6 +293,7 @@ class AgentRuntime:
                     self._fail(state, code, message)
                     return
                 state.failures.append(Failure(code=code, message=message))
+                ran = await first.over()
                 output_feedback = {
                     "code": "invalid_model_output",
                     "message": (
@@ -284,7 +301,8 @@ class AgentRuntime:
                         "It was not exactly one valid action. "
                         "Choose exactly one action now: one provided tool, finish, or fail."
                     )
-                    + (f" Reason: {why}" if why else ""),
+                    + (f" Reason: {why}" if why else "")
+                    + (f" Its first step, {ran}, had already run: see its result." if ran else ""),
                 }
                 continue
             finally:
@@ -297,6 +315,9 @@ class AgentRuntime:
                 )
 
             output_rejections = 0
+            await first.over()  # Nothing goes on beside a later step or after the end.
+            if state.status != Status.RUNNING:
+                return
             if isinstance(decision, Finish):
                 state.finish_attempts += 1
                 if final_turn is _FAILURE_LIMIT_TURN and not (
@@ -311,6 +332,11 @@ class AgentRuntime:
                     if state.finish_attempts >= 2 or iteration == self.config.max_iterations:
                         self._fail(state, rejected["code"], rejected["message"])
                         return
+                    continue
+                doubt = await self._doubt(state)
+                if doubt is not None and iteration < self.config.max_iterations:
+                    state.finish_attempts -= 1  # The answer was not wrong; it was too early.
+                    finish_feedback = doubt
                     continue
                 self._complete(state, decision)
                 return
@@ -331,7 +357,10 @@ class AgentRuntime:
                 ToolCall(name=r.name, arguments=arguments)
                 for r, (arguments, _) in zip(requests, parts, strict=True)
             ]
-            planned = [resolve_target(call, state.observations) for call in calls]
+            early = await first.take(calls[0])
+            if early is not None:
+                calls[0] = early
+            planned = [resolve_target(call, shown) for call in calls]
             for index, call in enumerate(calls):
                 read, idempotent = traits.get(call.name, (False, False))
                 if index:
@@ -353,10 +382,14 @@ class AgentRuntime:
                         break
                 refused = (
                     guard.refusal(call, read=read, idempotent=idempotent)
-                    if not _same_as_any(call, calls[:index])
+                    if early is not call and not _same_as_any(call, calls[:index])
                     else None
                 )
-                succeeded = await self._act(state, call, deadline, refused)
+                succeeded = (
+                    first.succeeded
+                    if early is call
+                    else await self._act(state, call, deadline, refused)
+                )
                 if state.status != Status.RUNNING:
                     return
                 seen = state.observations[-1]
@@ -376,7 +409,8 @@ class AgentRuntime:
                 break
             else:  # Every step succeeded.
                 last = state.observations[-1]
-                finish = done.finish(parts[-1][1], last.data, [c.id for c in calls])
+                issued = [i for i in self._available_evidence_ids(state) if i != MEMORY_RECALL_ID]
+                finish = done.finish(parts[-1][1], last.data, [c.id for c in calls], issued)
                 if finish is not None and self._finish_problem(state, finish) is None:
                     self._complete(state, finish)
                     return
@@ -425,6 +459,16 @@ class AgentRuntime:
         finally:
             setattr(state, field, getattr(state, field) + (perf_counter() - paused) * 1000)
             deadline.reschedule(asyncio.get_running_loop().time() + remaining)
+
+    async def _doubt(self, state: AgentState) -> dict[str, str] | None:
+        """D183: before "done", code looks once for something that speaks against it."""
+        if self._doubts is None or self._doubted:
+            return None
+        why = await self._doubts(state)
+        if why is None:
+            return None
+        self._doubted = True
+        return {"code": "look_again", "message": why}
 
     def _finish_problem(self, state: AgentState, decision: Finish) -> dict[str, str] | None:
         """Why this finish is not accepted, as feedback for the model."""
@@ -505,8 +549,24 @@ class AgentRuntime:
         ]
         for issued in citable - {MEMORY_RECALL_ID}:  # Zoro gave out this ID: no fact, a citation.
             result = result.replace(issued, " ")
+        result = cls._without_status(state, result)
         known = {_number(n) for text in grounds for n in _NUMBER.findall(_nfkc(text))}
         return any(_number(n) not in known for n in _NUMBER.findall(_nfkc(result)))
+
+    @staticmethod
+    def _without_status(state: AgentState, result: str) -> str:
+        """The answer without "HTTP 500" where Zoro itself reported just that (D187): why it went
+        to another page. Only if a later look succeeded, and as often as it really happened."""
+        reported: list[str] = []
+        for o in state.observations:
+            if o.error is not None and o.error.code == "http_error":
+                reported += _HTTP.findall(o.error.message)
+            elif o.data is not None and o.call_id != MEMORY_RECALL_ID:
+                for status in reported:
+                    named = _NAMED_STATUS.format(status)
+                    result = re.sub(named, " ", result, count=1, flags=re.IGNORECASE)
+                reported = []
+        return result
 
     @staticmethod
     def _memory_outside_claim(state: AgentState, decision: Finish) -> bool:
@@ -693,6 +753,80 @@ class AgentRuntime:
     def _fail(state: AgentState, code: str, message: str, status: Status = Status.FAILED) -> None:
         state.failures.append(Failure(code=code, message=message))
         state.transition(status)
+
+
+class _FirstStep:
+    """D183: the first step of an answer, started while the model still writes the rest. Only a
+    read that needs no approval; everything else waits for the whole, checked answer."""
+
+    def __init__(
+        self,
+        runtime: AgentRuntime,
+        state: AgentState,
+        deadline: asyncio.Timeout,
+        traits: dict[str, tuple[bool, bool]],
+    ):
+        self._runtime, self._state, self._deadline = runtime, state, deadline
+        self._traits = traits
+        self._task: asyncio.Task[None] | None = None
+        self._call: ToolCall | None = None
+        self._offered = self.succeeded = False
+
+    def offer(self, data: JsonObject) -> None:
+        """Called by the provider, once, with the decoded first step."""
+        if self._offered:
+            return
+        self._offered = True
+        try:
+            decision = NextAction.validate_python(data)
+        except ValidationError:
+            return
+        if not isinstance(decision, UseTool):
+            return
+        arguments, _ = done.split(decision.call.name, decision.call.arguments)
+        call = ToolCall(name=decision.call.name, arguments=arguments)
+        if self._free(call):
+            self._call = call
+            self._task = asyncio.get_running_loop().create_task(self._run(call))
+
+    def _free(self, call: ToolCall) -> bool:
+        runtime, (read, idempotent) = self._runtime, self._traits.get(call.name, (False, False))
+        if not read or call.name == MORE:
+            return False
+        try:
+            prepared = runtime.tools.prepare(call)
+        except Exception:  # The ordinary way says what is wrong with it.
+            return False
+        return (
+            runtime.policy.evaluate(prepared.spec.risk) == Outcome.ALLOW
+            and not carries_out(call, self._state, signed_in=runtime.signed_in())
+            and runtime.guard.refusal(call, read=read, idempotent=idempotent) is None
+        )
+
+    async def _run(self, call: ToolCall) -> None:
+        runtime = self._runtime
+        if runtime.checkpoint is not None and (runtime.taken_over is None or runtime.taken_over()):
+            self._call = None  # The person has the wheel, or may have: nothing starts by itself.
+            return
+        self.succeeded = await runtime._act(self._state, call, self._deadline)
+
+    async def over(self) -> str | None:
+        """Wait for it. Returns the tool that ran."""
+        if self._task is not None:
+            await self._task
+        return self._call.name if self._call is not None else None
+
+    async def take(self, wanted: ToolCall) -> ToolCall | None:
+        """The step that already ran, if the whole answer really begins with it."""
+        await self.over()
+        ran = self._call
+        same = ran is not None and (ran.name, ran.arguments) == (wanted.name, wanted.arguments)
+        return ran if same else None
+
+    async def stop(self) -> None:
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
 
 
 def _same_as_any(call: ToolCall, others: list[ToolCall]) -> bool:

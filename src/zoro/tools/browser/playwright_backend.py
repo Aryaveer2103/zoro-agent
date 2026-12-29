@@ -16,6 +16,7 @@ from pathlib import Path
 from time import monotonic
 from types import TracebackType
 from typing import Any, Literal, Self
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from playwright.async_api import (
@@ -29,6 +30,7 @@ from playwright.async_api import (
     Page,
     Playwright,
     ProxySettings,
+    Request,
     async_playwright,
 )
 from playwright.async_api import TimeoutError as PlaywrightTimeout
@@ -64,7 +66,19 @@ _ERROR_DOCUMENT = "chrome-error://"
 _ERROR_DOCUMENT_WAIT_S = 2.0
 _PAGE_RESET_S = 2.0
 _SCROLL = Path(__file__).with_name("scroll.js").read_text(encoding="utf-8")
-_SCROLL_SETTLE_S = 0.25  # Lets a page that loads more on scroll start doing so.
+# D183: after an action, wait while the page really changes, instead of a fixed time or none.
+_QUIET = Path(__file__).with_name("quiet.js").read_text(encoding="utf-8")
+_DOUBT = Path(__file__).with_name("doubt.js").read_text(encoding="utf-8")
+_QUIET_MS = 60
+_CHANGING_S = 2.0
+_ANSWERS = frozenset({"document", "xhr", "fetch", "script"})
+_TOP_OF_SECTION = 400  # With a link to a section, this much of the page's start says what it is.
+_THIN_TEXT = 200  # A page that shows less than this just after loading is probably still filling.
+_HELD = {
+    "empty": "The field is empty after typing: the page took the text out again.",
+    "other": "The field holds something else than was typed: the page changed or shortened it.",
+}
+STILL_LOADING = "The page was still loading something when I read it."
 _MAX_TABS = 8
 _KEPT_S = 20.0  # A page changes by itself too, so a kept reading is not kept long.
 _MAX_DOWNLOAD_BYTES = 200_000_000
@@ -142,6 +156,9 @@ class PlaywrightBackend:
         # D138: a separate profile the person signs into themselves; None keeps nothing.
         self.profile_dir = profile_dir
         self._tabs: list[Page] = []
+        self._asked: set[Request] = set()  # What the page asked for and still waits for.
+        self._answered = asyncio.Event()
+        self._typed: list[ElementHandle] = []  # Fields of the page itself that Zoro filled.
         self._expecting_download = False
         self._notice: str | None = None
         self._snapshot = first_snapshot
@@ -233,6 +250,69 @@ class PlaywrightBackend:
         page.set_default_timeout(self.action_timeout_ms)
         page.set_default_navigation_timeout(self.navigation_timeout_ms)
         page.on("download", self._on_download)
+        page.on("request", self._on_request)
+        page.on("requestfinished", self._on_request_over)
+        page.on("requestfailed", self._on_request_over)
+        page.on("framenavigated", self._on_navigated)
+
+    def _on_navigated(self, frame: Frame) -> None:
+        if frame.parent_frame is None:
+            self._typed = []  # Those fields are gone.
+
+    def _on_request(self, request: Request) -> None:
+        if request.resource_type in _ANSWERS and len(self._asked) < 200:
+            self._asked.add(request)
+
+    def _on_request_over(self, request: Request) -> None:
+        self._asked.discard(request)
+        self._answered.set()
+
+    async def _calm(self, limit: float = _CHANGING_S) -> bool:
+        """Wait while the page changes or an answer it asked for since the action is under way, at
+        most `limit` seconds. False: it was still going on. The page can only make this longer."""
+        page, end = self._current_page(), monotonic() + limit
+        while (left := end - monotonic()) > 0:
+            try:
+                async with asyncio.timeout(left + 0.5):  # A page that hangs answers nothing.
+                    options = {"quiet": _QUIET_MS, "limit": left * 1000}
+                    quiet = await page.evaluate(_QUIET, options)
+            except TimeoutError:
+                return False
+            except Error:  # The document is being replaced: wait for the new one.
+                if page.is_closed() or (left := end - monotonic()) <= 0:
+                    return False
+                try:
+                    await page.wait_for_load_state("domcontentloaded", timeout=left * 1000)
+                except Error:
+                    return False
+                continue
+            if not self._asked:
+                return bool(quiet)
+            self._answered.clear()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self._answered.wait(), max(0.0, end - monotonic()))
+        return False
+
+    def _acts(self) -> None:
+        """Only what the page asks for from now on belongs to this action."""
+        self._asked.clear()
+
+    async def _after(self) -> PageView:
+        if not await self._calm():
+            self._notice = self._notice or STILL_LOADING
+        return await self.get_page_state()
+
+    async def doubts(self) -> list[str]:
+        """What on the page speaks against "done": `loading`, `invalid` or `missing`."""
+        if self._page is None or self._page.is_closed():
+            return []
+        found = ["loading"] if self._asked else []
+        try:
+            async with asyncio.timeout(1):
+                found += await self._page.evaluate(_DOUBT, self._typed)
+        except (Error, TimeoutError):
+            return found
+        return list(dict.fromkeys(found))
 
     def _on_download(self, download: Download) -> None:
         if self._expecting_download:
@@ -296,6 +376,7 @@ class PlaywrightBackend:
             await self._trust.check(url)  # Reject the initial destination before goto().
         await self.representation.invalidate()
         page = self._current_page()
+        self._acts()
         blocked_before = self._blocked_count()
         failed_before = self._gate.failed_count if self._gate is not None else 0
         error_page = asyncio.Event()
@@ -353,7 +434,27 @@ class PlaywrightBackend:
                 raise ToolError("navigation_failed", "Navigation failed (connection failed)")
         if response and response.status >= 400:
             raise ToolError("http_error", f"Navigation returned HTTP {response.status}")
-        return await self.get_page_state()
+        view = await self.get_page_state()
+        if self._asked and isinstance(view, PageState) and len(view.text) < _THIN_TEXT:
+            return await self._after()  # An app that fills its page only now.
+        if urlsplit(url).fragment and isinstance(view, PageState) and view.text_truncated:
+            return await self._at_section(page) or view
+        return view
+
+    async def _at_section(self, page: Page) -> PageView | None:
+        """D186: the address names a place on a long page, and the browser has gone there. The
+        model gets the text of that place, not only the first lines of the page."""
+        representation = self.representation
+        if not isinstance(representation, DomSnapshot):
+            return None
+        with self._reading():
+            there = await page.evaluate(
+                "() => document.querySelector(':target') !== null && scrollY > 2"
+            )
+        if not there:
+            return None
+        view = await self._from_here(page, representation)
+        return view.model_copy(update={"text": view.text[:_TOP_OF_SECTION]})
 
     def _blocked_count(self) -> int:
         return self._gate.blocked_count if self._gate is not None else 0
@@ -520,15 +621,20 @@ class PlaywrightBackend:
         """Move the page, then read it from there. Changes nothing on the site by itself."""
         page = self._current_page()
         options = {"direction": direction, "limit": 3000}
+        self._acts()
         with self._reading():
             await page.evaluate(_SCROLL, options)
-        await asyncio.sleep(_SCROLL_SETTLE_S)
+        await self._calm()  # A page that loads more on scroll does so now.
         if not isinstance(self.representation, DomSnapshot):
             raise ToolError("page_unavailable", "Scrolling needs the DOM page view")
-        self.representation.from_view = True
+        return await self._from_here(page, self.representation)
+
+    async def _from_here(self, page: Page, representation: DomSnapshot) -> ScrolledPageState:
+        """The page as before, and the text and elements of the part that is in view first."""
+        representation.from_view = True
         view = await self.get_page_state()
         with self._reading():
-            seen = await page.evaluate(_SCROLL, {**options, "direction": None})
+            seen = await page.evaluate(_SCROLL, {"direction": None, "limit": 3000})
         return ScrolledPageState(
             **view.model_dump(),
             view_text=seen["text"],
@@ -615,8 +721,7 @@ class PlaywrightBackend:
                     await target.click()
                 await (await waiting.value).set_files(files)
         self._raise_if_blocked(blocked_before)
-        await asyncio.sleep(_SCROLL_SETTLE_S)
-        return await self.get_page_state()
+        return await self._after()
 
     async def _refuse_purchase(self, target: ElementHandle) -> None:
         with self._reading():
@@ -670,10 +775,11 @@ class PlaywrightBackend:
         target = await self._target(element_id)
         await self._refuse_purchase(target)
         blocked_before = self._blocked_count()
+        self._acts()
         with self._acting():
             await target.click()
         self._raise_if_blocked(blocked_before)
-        return await self.get_page_state()
+        return await self._after()
 
     async def type(self, element_id: str, text: str) -> PageView:
         target = await self._target(element_id)
@@ -687,9 +793,24 @@ class PlaywrightBackend:
                 "Ask the person to fill this in themselves",
             )
         blocked_before = self._blocked_count()
+        self._acts()
+        with self._reading():  # Before typing: what is typed may lead to another page.
+            bound = (await target.evaluate_handle("el => el")).as_element()
+        assert bound is not None
         with self._acting():
             await target.fill(text)
         self._raise_if_blocked(blocked_before)
+        await self._calm()
+        with suppress(Error):  # Read back what the field holds now; its text stays in the page.
+            held = await bound.evaluate(
+                """(el, typed) => { const plain = t => (t || '').replace(/\\s+/g, ' ').trim();
+                const now = plain(el.value ?? el.innerText);
+                return now === plain(typed) ? 'same' : now === '' ? 'empty' : 'other'; }""",
+                text,
+            )
+            self._notice = _HELD.get(held) or self._notice
+            if await bound.owner_frame() == self._current_page().main_frame:
+                self._typed = [*self._typed[-9:], bound]
         return await self.get_page_state()
 
     async def select(self, element_id: str, label: str) -> PageView:
@@ -713,9 +834,11 @@ class PlaywrightBackend:
             retained = bound.as_element()
             assert retained is not None  # The retained object is the original SELECT.
             blocked_before = self._blocked_count()
+            self._acts()
             with self._acting():
                 await retained.select_option(label=label)
             self._raise_if_blocked(blocked_before)
+            await self._calm()
             view = await self.get_page_state()
             with self._acting():
                 selected = await retained.evaluate(

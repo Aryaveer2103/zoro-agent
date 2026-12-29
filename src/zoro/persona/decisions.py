@@ -143,6 +143,12 @@ _KINDS: dict[str, _Kind] = {
         "aapke scheduled tasks ko aapke peeche chalne dena",
         (("What happens", False),),
     ),
+    "background.on": _Kind(
+        {},
+        "let me wait in the background, also with my window closed",
+        "mujhe window band hone par bhi background mein wait karne dena",
+        (("What happens", False), ("What is added", False)),
+    ),
     "schedule.create": _Kind(
         {"tools": int},
         "add this scheduled task (tools it may use: {tools})",
@@ -153,6 +159,8 @@ _KINDS: dict[str, _Kind] = {
             ("When", False),
             ("Tools", True),
             ("Project", True),
+            ("Folder it may read", True),
+            ("Only when this page changes", True),
             ("What happens", False),
         ),
     ),
@@ -272,8 +280,10 @@ _check_texts()
 def _quote(value: str, limit: int = FACT_CHARS, exact: bool = False) -> str:
     if exact and len(value) > limit:
         raise MissingTemplate("a fact is too long to show in full")
-    text = value if len(value) <= limit else value[: limit - 1] + "…"
-    return json.dumps(text, ensure_ascii=True)
+    if len(value) <= limit:
+        return json.dumps(value, ensure_ascii=True)
+    # Only Zoro's own cut mark is a plain "…"; one from the data stays visible as an escape.
+    return json.dumps(value[: limit - 1], ensure_ascii=True)[:-1] + '…"'
 
 
 def _slot(name: str, kind: type, value: Any) -> str:

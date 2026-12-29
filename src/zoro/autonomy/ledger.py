@@ -17,12 +17,17 @@ never-seen event older than the horizon (a file copied in with an old modificati
 after thousands of later events) is reported as expired instead of run. The claim being written
 and every key still running are always kept.
 
+Two programs may use it (D182): the window, and a routine that the background service started. Each
+looks at the file again when the other changed it, and a claim names the program that made it: it
+counts as interrupted only when that program is gone.
+
 The ledger also keeps, for each schedule, the time up to which its slots are settled (run, missed
 or duplicate), so a slot is never treated as new. The file is append-only JSON lines (a torn last
 line is ignored, damage elsewhere is reported and never repaired).
 """
 
 import json
+import os
 from collections.abc import Callable
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
@@ -52,16 +57,28 @@ def _parse(stamp: str) -> datetime:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
+def _program(pid: int) -> str | None:
+    """This program and no later one with the same number."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as file:
+            return f"{pid}-{file.read().rsplit(b')', 1)[1].split()[19].decode()}"
+    except (OSError, IndexError):
+        return None
+
+
 class Ledger:
     def __init__(self, path: Path, *, now: Callable[[], datetime] | None = None):
         self.path = path
         self._now = now or (lambda: datetime.now(UTC))
-        self._worker = Worker("zoro-ledger")
+        self._worker = Worker("zoro-ledger", path.with_name(".lock"))
         self._keys: dict[str, dict[str, Any]] = {}
         self._until: dict[str, tuple[datetime, int]] = {}
         self._horizon: dict[str, datetime] = {}
         self._lines = 0
         self._loaded = False
+        self._seen: tuple[int, int, int] | None = None  # The file as it was left here.
+        self._mine: set[str] = set()  # Claims of this ledger that still run.
+        self._me = _program(os.getpid()) or ""
 
     @property
     def worker_alive(self) -> bool:
@@ -80,8 +97,21 @@ class Ledger:
 
     # worker side
 
+    def _stamp(self) -> tuple[int, int, int] | None:
+        try:
+            info = self.path.stat()
+        except FileNotFoundError:
+            return None
+        return info.st_ino, info.st_size, info.st_mtime_ns
+
+    def _still_runs(self, key: str, program: str) -> bool:
+        if program == self._me or not program:
+            return key in self._mine  # An earlier ledger of this program is closed.
+        pid = program.split("-")[0]
+        return pid.isdigit() and _program(int(pid)) == program
+
     def _load(self) -> None:
-        if self._loaded:
+        if self._loaded and self._stamp() == self._seen:
             return
         try:
             records, _ = read_lines(self.path, MAX_BYTES)
@@ -106,6 +136,7 @@ class Ledger:
                         # A record without an event time: its claim time is the safe stand-in
                         # (never earlier than the event, so a horizon from it only refuses more).
                         "event": _parse(str(record["et"])) if "et" in record else claimed,
+                        "program": str(record.get("p", "")),
                     }
                 elif kind == "finish":
                     entry = keys.get(str(record["k"]))
@@ -127,9 +158,10 @@ class Ledger:
         self._keys, self._until, self._horizon = keys, until, horizon
         self._lines, self._loaded = len(records), True
         for key, entry in keys.items():
-            if entry["state"] == "claimed":
+            if entry["state"] == "claimed" and not self._still_runs(key, entry["program"]):
                 entry["state"] = "interrupted"  # Claimed, never finished: never run again.
                 self._append({"e": "finish", "k": key, "state": "interrupted"})
+        self._seen = self._stamp()
 
     def _append(self, record: dict[str, Any]) -> None:
         append_line(self.path, record, MAX_BYTES)
@@ -139,6 +171,7 @@ class Ledger:
                 self._compact()
             except OSError as exc:  # The appended record is durable; the file only stays long.
                 event("ledger_problem", reason=type(exc).__name__)
+        self._seen = self._stamp()
 
     def _compact(self) -> None:
         """Keep every running key and the newest by event time, up to KEEP. Each dropped key
@@ -169,6 +202,7 @@ class Ledger:
                         "s": entry["schedule"],
                         "t": entry["time"].isoformat(),
                         "et": entry["event"].isoformat(),
+                        "p": entry.get("program", ""),
                     },
                     separators=(",", ":"),
                 )
@@ -216,7 +250,9 @@ class Ledger:
                 "schedule": schedule_id,
                 "time": moment,
                 "event": event_time,
+                "program": self._me,
             }
+            self._mine.add(key)
             try:
                 self._append(
                     {
@@ -225,10 +261,12 @@ class Ledger:
                         "s": schedule_id,
                         "t": moment.isoformat(),
                         "et": event_time.isoformat(),
+                        "p": self._me,
                     }
                 )
             except BaseException:
                 self._keys.pop(key, None)
+                self._mine.discard(key)
                 raise
             return "claimed"
 
@@ -245,6 +283,7 @@ class Ledger:
                 raise KeyError(key)
             self._append({"e": "finish", "k": key, "state": state})
             entry["state"] = state
+            self._mine.discard(key)
 
         await self._call(job)
 
@@ -296,6 +335,6 @@ class Ledger:
         def job() -> None:
             self.path.unlink(missing_ok=True)
             self._keys, self._until, self._horizon = {}, {}, {}
-            self._lines, self._loaded = 0, True
+            self._lines, self._loaded, self._seen = 0, True, None
 
         await self._call(job)

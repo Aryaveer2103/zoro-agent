@@ -128,7 +128,7 @@ def make(
         cost=f"${price:.4f}" if price is not None and calls_known and state.usage else UNKNOWN,
         models=models,
         handovers=tuple(f"{h.before} -> {h.after} ({h.why})" for h in handovers),
-        model_calls=state.model_calls,
+        model_calls=fuel.calls(state),
     )
 
 

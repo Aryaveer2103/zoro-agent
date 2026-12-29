@@ -102,3 +102,11 @@ async def test_a_click_cannot_claim_to_be_done():
 def test_other_arguments_are_untouched():
     assert done.split("workspace.create", {"path": "a"}) == ({"path": "a"}, None)
     assert done.split("workspace.create", {"done": 3}) == ({}, None)
+
+
+def test_the_sources_that_the_answer_names_are_cited_too():
+    """A report was right, and its answer named the pages it came from; only the file was cited."""
+    page, other, file = "a" * 32, "b" * 32, "c" * 32
+    made = done.finish(f"Saved. Source: `{page}`, {'d' * 32}", {}, [file], [page, other, file])
+    assert made.evidence_call_ids == [page, file]
+    assert done.finish("Saved.", {}, [file], [page]).evidence_call_ids == [file]

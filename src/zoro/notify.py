@@ -18,6 +18,7 @@ class Notice(StrEnum):
     TIMER = "Your timer has ended."
     DOWNLOADED = "Your download is finished."
     DOWNLOAD_STOPPED = "Your download ended without leaving a file."
+    ROUTINE = "A routine ran while you were away. The result is in my window."
     WAITING = "A routine ran while you were away. Something waits for you in my window."
     STOPPED = "Your task stopped before it was finished."
 

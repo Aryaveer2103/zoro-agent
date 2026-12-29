@@ -89,6 +89,15 @@ class Switch(Model):
     enabled: bool = False
 
 
+class Unattended(Switch):
+    """Routines. `background`: also with the window closed (D182, Linux). `model`: what they think
+    with; empty is the model of the window, if that is not a subscription program."""
+
+    background: bool = False
+    model: str = Field(default="", max_length=200)
+    daily_tokens: int = Field(default=200_000, ge=1_000, le=10_000_000)
+
+
 class WaitingConfig(Model):
     """Waiting steps (D104). A step still waiting after `expiry_days` is shown as expired and
     never runs; 14 days is the v0.8 default, not a product guarantee."""
@@ -99,7 +108,7 @@ class WaitingConfig(Model):
 class AutonomyConfig(Model):
     version: Literal[1] = 1
     gate: GateConfig = Field(default_factory=GateConfig)
-    unattended: Switch = Field(default_factory=Switch)
+    unattended: Unattended = Field(default_factory=Unattended)
     suggestions: Switch = Field(default_factory=Switch)
     waiting: WaitingConfig = Field(default_factory=WaitingConfig)
 

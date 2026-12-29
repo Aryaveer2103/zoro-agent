@@ -181,6 +181,7 @@
     window.ZoroMemory.update(view);
     window.ZoroAutonomy.update(view);
     window.ZoroKnights.update(view);
+    window.ZoroJobs.update(view);
     showState();
     if (!open && takeOver !== "active") {
       grown = false;
@@ -189,7 +190,9 @@
       leaveQuickBar();
     }
     el("cancel").hidden = !running;
-    el("send").hidden = running;
+    el("send").hidden = running && !roomForAJob();
+    el("send").setAttribute("aria-label", running ? "Start it as another job" : "Send");
+    el("command").placeholder = named(running && roomForAJob() ? "Another job to run beside this one" : "Tell me what to do");
     el("take-over").disabled = !running || takeOver !== "none";
     if (settingsOpen) {
       renderSettings();
@@ -1276,12 +1279,30 @@
     input.setSelectionRange(text.length, text.length);
   }
 
+  function roomForAJob() {
+    var jobs = view.jobs;
+    return !!jobs && jobs.list.filter(function (job) {
+      return ["created", "running", "waiting"].indexOf(job.status) >= 0;
+    }).length + (running ? 1 : 0) < jobs.most;
+  }
+
+  // True when the text was taken. While a task runs it becomes a job beside it, which always asks.
   function submitText(text) {
     if (!text.trim() || !api()) {
-      return;
+      return false;
     }
     if (running) {
-      return toast(hinglish() ? "Abhi ek task chal raha hai" : "A task is running; wait or cancel it first");
+      if (!roomForAJob()) {
+        toast(hinglish() ? "Teen kaam chal rahe hain" : "Three jobs are running; wait or stop one first");
+        return false;
+      }
+      if (permission !== "ask" || rehearse) {
+        toast("A second job always asks first");
+        setPermission("ask");
+        setRehearse(false);
+      }
+      call("job", "start", text);
+      return true;
     }
     if (permission === "ask" && !rehearse) {
       api().submit(text);
@@ -1291,6 +1312,7 @@
     setPermission("ask");
     setRehearse(false);
     afterSubmit(text);
+    return true;
   }
 
   function afterSubmit(text) {
@@ -1324,8 +1346,7 @@
         return;
       }
     }
-    submitText(text);
-    if (!running) {
+    if (submitText(text)) {
       input.value = "";
       autosize();
     }
@@ -1451,6 +1472,17 @@
 
   // ---------------------------------------------------------------- Approval card (template layer)
 
+  function showLine(card) {
+    var old = document.getElementById("card-more");
+    if (old) {
+      old.remove();
+    }
+    var more = (card.waiting || []).length;
+    if (card.job && more) {
+      el("card-job").appendChild(h("span", { id: "card-more", text: " · " + more + (more === 1 ? " more question after this" : " more questions after this") }));
+    }
+  }
+
   function showCard(card) {
     if (!card) {
       if (cardId !== null) {
@@ -1462,6 +1494,7 @@
     }
     if (card.call_id === cardId) {
       showGate(card.gate); // The write check's view can land after the card is shown.
+      showLine(card);
       return;
     }
     closeAllMenus();
@@ -1479,6 +1512,14 @@
     var chip = el("card-knight");
     chip.textContent = card.knight ? card.knight.line || "" : "";
     chip.hidden = !card.knight;
+    // D185: with several jobs, whose question this is and who waits after it. Goals are data.
+    var whose = clear(el("card-job"));
+    whose.hidden = !card.job;
+    if (card.job) {
+      whose.appendChild(h("b", { text: "For the job: " }));
+      whose.appendChild(textOf(card.job, h("span")));
+    }
+    showLine(card);
     var facts = clear(el("card-facts"));
     var action = clear(el("card-action"));
     var technical = el("card-technical");
@@ -2202,6 +2243,13 @@
   // ---------------------------------------------------------------- Start
 
   var toolkit = {
+    // For scheduled tasks: every model that is not a subscription program.
+    models: function () {
+      var programs = ((view.models && view.models.engines) || []).map(function (engine) { return engine.id + ":"; });
+      return modelChoices.filter(function (choice) {
+        return !programs.some(function (start) { return choice.id.indexOf(start) === 0; });
+      });
+    },
     api: api,
     h: h,
     clear: clear,
@@ -2221,6 +2269,7 @@
   window.ZoroMemory.init(toolkit);
   window.ZoroAutonomy.init(toolkit);
   window.ZoroKnights.init(toolkit);
+  window.ZoroJobs.init({ h: h, textOf: textOf, clear: clear, call: call, redraw: function () { window.ZoroJobs.update(view); } });
   window.ZoroMark.mountAll(document);
   renderSuggestions();
   renderThread();

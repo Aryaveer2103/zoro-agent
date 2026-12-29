@@ -43,6 +43,7 @@ class Commands(Protocol):
     def submit(self, command: str, mode: str = "ask", rehearse: bool = False) -> None: ...
     def rewind(self, task_id: str) -> None: ...
     def ask_again(self) -> None: ...
+    def job(self, action: str, value: Any = None) -> None: ...
     def approve(self, call_id: str) -> None: ...
     def deny(self, call_id: str) -> None: ...
     def cancel(self) -> None: ...
@@ -104,6 +105,23 @@ def make_bridge(
         if len(args) == 3 and (args[1] not in tuple(Mode) or type(args[2]) is not bool):
             return reject("submit: a permission and whether to rehearse expected")
         return call(core.submit, *args)
+
+    def job(*args: Any) -> bool:
+        """D185: jobs beside the window's task. It can start and stop them, never answer a card."""
+        kinds: dict[str, Callable[[Any], bool]] = {
+            "start": lambda v: isinstance(v, str) and 1 <= len(v) <= COMMAND_LIMIT,
+            "stop": lambda v: isinstance(v, str) and _CALL_ID.fullmatch(v) is not None,
+            "dismiss": lambda v: isinstance(v, str) and _CALL_ID.fullmatch(v) is not None,
+            "folder": lambda v: type(v) is bool,
+            "no_folder": lambda v: v is None,
+            "stop_all": lambda v: v is None,
+        }
+        if len(args) not in (1, 2) or not isinstance(args[0], str) or args[0] not in kinds:
+            return reject("job: start, stop, stop_all, dismiss, folder or no_folder expected")
+        value = args[1] if len(args) == 2 else None
+        if not kinds[args[0]](value):
+            return reject(f"job: that is not what {args[0]} needs")
+        return call(core.job, args[0], value)
 
     def rewind(*args: Any) -> bool:
         return call_id("rewind", args)
@@ -323,5 +341,5 @@ def make_bridge(
     functions += (take_over, resume, hide, quit, mute, quiet, wake_word, select_model)
     functions += (settings, store_key, remove_key, check_hotkey, pick_folder, open_link)
     functions += (save_apps, memory, memory_decide, autonomy, knights, rewind, ask_again)
-    functions += (talk, layout, chatgpt, engine_sign_in, engine_allow, power)
+    functions += (talk, layout, chatgpt, engine_sign_in, engine_allow, power, job)
     return {function.__name__: function for function in functions}

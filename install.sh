@@ -27,6 +27,7 @@ DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 ROOT="${ZORO_INSTALL_DIR:-$DATA/zoro-agent}"
 BIN="$HOME/.local/bin"
 MENU="$DATA/applications/zoro-agent.desktop"
+SERVICE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/zoro-background.service"
 PERSON_DATA="$DATA/Zoro"
 
 say() { printf '%s\n' "$*"; }
@@ -38,7 +39,7 @@ Installs $NAME for the current user. Usage: install.sh [options]
   --update          get the newest release (your data and settings stay)
   --uninstall       remove $NAME (your data stays; add --delete-data to remove it too)
   --from PATH       install from a folder or a .tar.gz on this computer instead of GitHub
-  --version TAG     install this release, for example v1.0.0-alpha.3
+  --version TAG     install this release, for example v1.0.0-alpha.4
   --no-window       only the terminal commands
   --no-browser      do not download the browser now
 EOF
@@ -178,6 +179,8 @@ install_zoro() {
   ln -sfn "$new" "$ROOT/current.new"
   mv -T "$ROOT/current.new" "$ROOT/current"
   UNFINISHED=""
+  # The background service, only if the person switched it on: go on with the new version.
+  if [ -f "$SERVICE" ]; then systemctl --user try-restart zoro-background.service 2>/dev/null || true; fi
   # A new file in place of the old one: bash may still be reading the old one right now.
   cp "$new/app/install.sh" "$ROOT/install.sh.new"
   chmod 755 "$ROOT/install.sh.new"
@@ -244,6 +247,10 @@ uninstall() {
     else
       say "Your data stays."
     fi
+  fi
+  if [ -f "$SERVICE" ] && grep -qF "zoro.background.waiting" "$SERVICE"; then
+    systemctl --user disable --now zoro-background.service 2>/dev/null || true
+    rm -f -- "${SERVICE:?}"
   fi
   for command in $COMMANDS; do
     if [ -f "$BIN/$command" ] && grep -qF "$MARKER" "$BIN/$command"; then

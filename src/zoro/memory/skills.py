@@ -24,11 +24,12 @@ from pydantic import Field, StringConstraints, ValidationError, field_validator,
 
 from zoro.agent.state import AgentState, Observation, Status
 from zoro.contracts import Model
-from zoro.memory import privacy, scan
+from zoro.memory import privacy, scan, sorting
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.ids import check_id, new_id
 from zoro.memory.search import check_page, check_query, compact_index, fts_query
-from zoro.memory.trace import trace
+from zoro.memory.trace import TraceStep, trace
+from zoro.tools.workspace.contracts import create_path
 
 MAX_STEPS = 30
 MAX_PARAMS = 8
@@ -41,8 +42,10 @@ MAX_ARG_CHARS = 500  # A step argument as saved (a template with placeholders).
 MAX_CARD_STEPS_CHARS = 6000  # The most step text a save card shows; longer is refused.
 MAX_RENDERED_ARG_CHARS = 2000  # The same argument once its parameters are filled in.
 
-# Tools a procedure may use. Writes to files and anything on the desktop are not learnable here:
-# their payloads are file content or session-bound handles (documented limitation, D93).
+# Tools a procedure may use. Other writes to files and anything on the desktop are not learnable:
+# their payloads are file content or session-bound handles (D93). Of moving files, only the rule
+# "each type into its folder" is kept, never the moves (D187).
+SORT = "workspace.organise"
 ELEMENT_TOOLS = frozenset({"browser.click", "browser.type", "browser.select"})
 LEARNABLE = ELEMENT_TOOLS | frozenset(
     {
@@ -52,6 +55,7 @@ LEARNABLE = ELEMENT_TOOLS | frozenset(
         "browser.extract_text",
         "workspace.read",
         "workspace.list",
+        SORT,
     }
 )
 # Argument names that would carry authority or a stale handle. A plan may not even name them.
@@ -140,6 +144,12 @@ class Step(Model):
         for value in self.args.values():
             if isinstance(value, str) and not _braces_ok(value):
                 raise ValueError("braces are only for {parameter} placeholders")
+        if self.tool == SORT:
+            if set(self.args) != {"folder", "rule"}:
+                raise ValueError("moving files is kept only as a rule by file type")
+            if self.args["folder"] != ".":
+                create_path(str(self.args["folder"]))
+            sorting.read(self.args["rule"])
         if self.tool == "browser.type":
             text = self.args.get("text")
             if (
@@ -219,6 +229,11 @@ def step_line(number: int, step: Step, *, limit: int | None = 200) -> str:
         text = "read the page text"
     elif step.tool == "workspace.read":
         text = f"read {step.args.get('path', '')}"
+    elif step.tool == SORT:
+        text = "look into " + (
+            "the folder" if step.args["folder"] == "." else str(step.args["folder"])
+        )
+        text += f" and move files by type: {sorting.words(str(step.args['rule']))}"
     else:
         text = f"list {step.args.get('path', '.')}"
     if limit is None:
@@ -255,6 +270,8 @@ def draft_from_run(state: AgentState) -> SkillDraft:
     if state.status != Status.COMPLETED:
         raise MemoryRefused("Only a finished, successful task can become a skill")
     steps = [t for t in trace(state) if t.record.status == "succeeded"]
+    if any(t.record.call.name == SORT for t in steps):
+        return _sorted(state, steps)
     if len(steps) < 2:
         raise MemoryRefused(f"A skill needs more than one step; this task used {len(steps)}")
     for item in steps:
@@ -339,6 +356,40 @@ def draft_from_run(state: AgentState) -> SkillDraft:
         source_run_id=state.task_id,
         tools=tuple(tools_of(plan)),
         summary=tuple(step_line(i, s, limit=None) for i, s in enumerate(plan.steps, start=1)),
+    )
+
+
+def _sorted(state: AgentState, steps: list[TraceStep]) -> SkillDraft:
+    """A folder that was sorted by type (D187): the rule, when the listing before it proves it."""
+    listing = None
+    found: tuple[str, str] | None = None
+    for item in steps:
+        call, data = item.record.call, item.observation.data if item.observation else None
+        if call.name == "workspace.list":
+            if found is None:
+                listing = data
+        elif call.name != SORT or found is not None or (data or {}).get("status") != "applied":
+            raise MemoryRefused("Only sorting one folder by file type can be repeated")
+        else:
+            found = sorting.learn(state.goal, listing, call.arguments.get("moves"))
+            if found is None:
+                raise MemoryRefused("These files were not moved by their type alone")
+    assert found is not None
+    try:
+        plan = SkillPlan(steps=[Step(tool=SORT, args={"folder": found[0], "rule": found[1]})])
+    except ValidationError as exc:
+        raise MemoryRefused(f"This task can't be saved as a skill ({_why(exc)})") from None
+    reason = privacy.forbidden_reason(canonical(plan))
+    if reason is not None:
+        raise MemoryRefused(f"This task can't be saved as a skill. {reason}")
+    name = privacy.clip(privacy.redact(privacy.one_line(state.goal))[0], MAX_NAME_CHARS)
+    return SkillDraft(
+        name=name or "Sort a folder",
+        description="",
+        plan=plan,
+        source_run_id=state.task_id,
+        tools=(SORT,),
+        summary=(step_line(1, plan.steps[0], limit=None),),
     )
 
 

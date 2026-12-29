@@ -53,6 +53,11 @@ class OnOff(Model):
     on: bool
 
 
+class RoutineModel(Model):
+    model: Annotated[str, StringConstraints(max_length=200)] = ""
+    daily_tokens: int = Field(ge=1_000, le=10_000_000)
+
+
 class ScheduleCreate(Model):
     name: Annotated[str, StringConstraints(min_length=1, max_length=60)]
     goal: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
@@ -69,6 +74,8 @@ class ScheduleCreate(Model):
     max_iterations: int = 8
     timeout_s: int = 120
     project_id: Annotated[str, StringConstraints(max_length=64)] | None = None
+    folder: Annotated[str, StringConstraints(min_length=1, max_length=400)] | None = None
+    page: Annotated[str, StringConstraints(min_length=8, max_length=400)] | None = None
 
 
 class ScheduleEnable(Model):
@@ -92,6 +99,8 @@ ACTIONS: dict[str, type[Model]] = {
     "queue.resolve": QueueResolve,
     "queue.dismiss": RecordId,
     "unattended.set": OnOff,
+    "background.set": OnOff,
+    "unattended.model": RoutineModel,
     "schedule.create": ScheduleCreate,
     "schedule.remove": RecordId,
     "schedule.enable": ScheduleEnable,

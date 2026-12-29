@@ -12,7 +12,7 @@ import pytest
 from zoro.agent.runtime import RuntimeConfig
 from zoro.agent.state import AgentState, Status
 from zoro.contracts import Model
-from zoro.engines import confine
+from zoro.engines import confine, orders
 from zoro.engines.base import EngineModel, engine_of
 from zoro.engines.claude_code import FOLDERS as CLAUDE_FOLDERS
 from zoro.engines.claude_code import ClaudeCode
@@ -323,7 +323,15 @@ async def test_a_hostile_program_gets_nowhere(settings, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("attack", "name"), [("new_orders", "settings.local.json"), ("new_folder", "local")]
+    ("attack", "name"),
+    [
+        ("new_orders", "settings.local.json"),
+        ("new_folder", "local"),
+        ("nearly_a_lock", ".oauth_refresh.lock.json"),
+        ("full_lock", "history.jsonl.lock"),
+        ("full_lock_folder", "history.jsonl.lock"),
+        ("lock_of_nothing", "hooks.lock"),
+    ],
 )
 async def test_anything_new_in_its_own_folder_stops_the_program_and_switches_it_off(
     settings, attack, name
@@ -350,6 +358,48 @@ async def test_anything_new_in_its_own_folder_stops_the_program_and_switches_it_
     assert (await ClaudeCode(PROGRAM, settings=settings).status()).ready
     again, _ = await go(settings, [{"say": "hi\nEvidence: none"}])
     assert again.status is Status.COMPLETED, again.failures
+
+
+async def test_renewing_its_own_sign_in_is_no_alarm(settings):
+    """D189: the real program was stopped in the middle of it and stayed switched off."""
+    steps = [{"attack": "renew"}, {"wait": 1, "say": "hi\nEvidence: none"}]
+    for _ in range(2):  # The second time the lock of the first one is still there.
+        state, _ = await go(settings, steps)
+        assert state.status is Status.COMPLETED, state.failures
+        assert (settings / ".oauth_refresh.lock").is_dir()
+    lock = ".oauth_refresh.lock"
+    orders.remember(settings, [lock])  # As the version before this one kept it.
+    assert (await ClaudeCode(PROGRAM, settings=settings).status()).ready
+
+
+@pytest.mark.parametrize("before", [False, True])
+async def test_the_persons_own_session_beside_it_is_no_alarm(settings, before):
+    """D191: it locks its history for a moment, each time the person writes something there."""
+    lock, stop = settings / "history.jsonl.lock", asyncio.Event()
+    if before:
+        lock.mkdir()
+
+    async def person():
+        while not stop.is_set():
+            if lock.exists():
+                lock.rmdir()
+            else:
+                lock.mkdir()
+            await asyncio.sleep(0.005)
+
+    writing = asyncio.create_task(person())
+    try:
+        steps = [
+            {"wait": 1, "calls": [["notes_write", {"text": "x"}]]},
+            {"say": "a\nEvidence: none"},
+        ]
+        state, world = await go(settings, steps)
+    finally:
+        stop.set()
+        await writing
+    assert state.status is Status.COMPLETED, state.failures
+    assert len(world.asked) == 1
+    assert (await ClaudeCode(PROGRAM, settings=settings).status()).ready
 
 
 async def test_removing_what_was_left_also_switches_it_on_again(settings):

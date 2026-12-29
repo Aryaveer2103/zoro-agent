@@ -463,3 +463,62 @@ async def test_forgetting_everything_on_the_page_asks_and_keeps_the_settings(awa
     assert view["gate"]["rules"]["block_words"] == ["delete"]  # settings are not records
     assert away.h.core.autonomy.scheduler is None
     assert not (away.dir / "ledger.jsonl").exists() and not (away.dir / "queue.jsonl").exists()
+
+
+async def test_the_background_switch_asks_and_names_the_file_it_adds(away, monkeypatch):
+    from zoro.background import state, unit
+
+    calls, answer = [], [None]
+
+    async def on(folder):
+        calls.append(("on", folder))
+        return answer[0]
+
+    async def off():
+        calls.append(("off",))
+
+    monkeypatch.setattr(unit, "on", on)
+    monkeypatch.setattr(unit, "off", off)
+    await add_schedule(away)
+    await switch_on(away)
+    await away.ask("background.set", on=True)
+    card = away.card()
+    assert card["kind"] == "background.on" and calls == []
+    assert str(unit.path()) in dict(card["facts"])["What is added"]
+    answer[0] = "The background service could not be started"
+    await away.answer(True)
+    assert away.view()["background"]["on"] is False  # It never says on when it is not.
+    answer[0] = None
+    await away.ask("background.set", on=True)
+    await away.answer(True)
+    where = away.h.core.autonomy.background_folder
+    assert away.view()["background"]["on"] is True and calls[-1] == ("on", where)
+    assert state.load(where).next_job is not None
+    said = await away.ask("background.set", on=False)
+    assert said["ok"] and "decision" not in said and calls[-1] == ("off",)
+    assert state.load(where).next_job is None
+
+
+async def test_a_routine_never_gets_a_subscription_as_its_model(away):
+    refused = await away.ask(
+        "unattended.model", model="claude-code:claude-sonnet-5-6", daily_tokens=5000
+    )
+    assert refused["ok"] is False and "subscription" in refused["error"]
+    saved = await away.ask("unattended.model", model="groq:some-model", daily_tokens=5000)
+    assert saved["ok"]
+    assert away.view()["background"]["model"] == "groq:some-model"
+    assert away.view()["background"]["daily_tokens"] == 5000
+
+
+async def test_the_days_tokens_stop_a_routine_also_with_the_window_open(away):
+    from zoro.autonomy.spent import Spent
+
+    await add_schedule(away)
+    await away.ask("unattended.model", model="", daily_tokens=1000)
+    await switch_on(away)
+    away.clock.now += timedelta(hours=1, seconds=5)
+    service = away.h.core.autonomy.service
+    Spent(service.directory, service.clock).take(1000, 1000)
+    away.h.core.autonomy.scheduler.nudge()
+    await away.h.until(lambda: "tokens for routines are used up" in away.h.texts())
+    assert away.view()["waiting"] == [] and away.world.effects == []

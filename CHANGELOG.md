@@ -3,6 +3,27 @@
 The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## 1.0.0-alpha.4 (2026-12-29)
+
+- A small background service, off by default: timers, downloads and routines go on with the window closed.
+- "When the download is finished, tell me" works without a model.
+- Routines have a daily token limit, a model of their own, and can wait until a page changes.
+- Up to three jobs at once, each with its own browser, folder, limit and receipt. One place for their questions, and
+  every card names its job. Stop one or all.
+- Sorting a folder by file type can become a shortcut: the same sentence sorts new files without a model, after the same
+  question, and one click takes it back.
+- Claude Code is no longer switched off when it renews its own sign-in during a task, or when you use it yourself
+  beside Zoro.
+- When the write check cannot run, the card says what it needs.
+- Routines that wait for a page to change work now with real pages, and a lost connection is no change.
+- A right answer is no longer refused for saying that another page failed with "HTTP 500".
+- Long pages: Zoro finds words anywhere on them and goes to the section that a link names. Lists of products or news
+  are read whole. Before, it could say that words were not on a page when it had not read all of it.
+- Faster: after a click Zoro waits until the page has really changed, so the model needs fewer looks. The first
+  reading step of a plan starts while the model still writes. Large app windows are read and typed into faster.
+- Before "done" Zoro looks once for something against it: a page that still loads, a field marked as wrong, an
+  empty required field. It reads back what it typed.
+
 ## 1.0.0-alpha.3 (2026-12-29)
 
 - Use the Claude Code that you installed and signed in to. It thinks; Zoro gives it the tools, asks, records

@@ -58,6 +58,8 @@ class PanelHost(Protocol):
     @property
     def running(self) -> bool: ...
     @property
+    def busy(self) -> bool: ...
+    @property
     def approval_pending(self) -> bool: ...
 
 
@@ -338,7 +340,7 @@ class MemoryPanel:
         self, kind: str, facts: list[tuple[str, str]], slots: dict[str, Any], apply: Apply
     ) -> dict[str, bool]:
         host = self._host
-        if host.running or host.approval_pending:
+        if host.busy or host.approval_pending:
             raise MemoryRefused("Do that between tasks")
         try:
             card = decisions.build(kind, host.companion, new_id(), facts, **slots)
@@ -746,7 +748,7 @@ class MemoryPanel:
         """Choose the scope for what follows. Not a permission: it only picks which stored data
         is read, shown and written. It changes nothing while a task is running."""
         host = self._host
-        if host.running or host.approval_pending or self._switching:
+        if host.busy or host.approval_pending or self._switching:
             raise MemoryRefused("Switch projects between tasks")
         target = params["id"]
         # From here until the new scope is in place no task is admitted (the shell checks

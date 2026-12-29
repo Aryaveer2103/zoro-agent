@@ -25,7 +25,7 @@ STUB = """
   for (const name of ["submit", "approve", "deny", "cancel", "take_over", "resume", "hide",
       "quit", "mute", "quiet", "wake_word", "select_model", "settings", "store_key",
       "remove_key", "check_hotkey", "pick_folder", "open_link", "save_apps", "memory_decide",
-      "rewind", "ask_again", "talk", "layout", "chatgpt", "power"]) {
+      "rewind", "ask_again", "talk", "layout", "chatgpt", "power", "job"]) {
     api[name] = record(name);
   }
   // Phase 6: the memory window's one request. A test sets window.__zoro.answer to a function

@@ -20,8 +20,10 @@ Linux with Bubblewrap only. Without it an engine is not offered."""
 import asyncio
 import contextlib
 import os
+import re
 import shutil
 import socket
+import stat
 import sys
 import tempfile
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -62,6 +64,11 @@ class Box:
     # it can be covered too: then anything new there is a surprise.
     folders: tuple[str, ...] = ()
     files: tuple[str, ...] = ()
+    # Names of its locks while it renews its own sign-in (D189). It must be able to take them away.
+    locks: re.Pattern[str] | None = None
+
+    def own(self, name: str) -> bool:
+        return name in self.keep or (self.locks is not None and bool(self.locks.fullmatch(name)))
 
 
 def available() -> str | None:
@@ -96,7 +103,7 @@ def command(box: Box, sockets: Path, work: Path, argv: Sequence[str]) -> list[st
         out += ["--ro-bind", str(box.program), str(box.program)]
     out += ["--bind", str(box.settings), str(box.settings)]
     for entry in sorted(box.settings.iterdir()):
-        if entry.name in box.keep:
+        if box.own(entry.name):
             continue
         if entry.is_dir():
             out += ["--tmpfs", str(entry)]
@@ -127,10 +134,28 @@ def _marks(box: Box) -> dict[str, Mark]:
     """Which file or folder each covered name is."""
     found = {}
     for entry in os.scandir(box.settings):
-        if entry.name not in box.keep:
-            info = entry.stat(follow_symlinks=False)
-            found[entry.name] = (info.st_dev, info.st_ino)
+        if not box.own(entry.name):
+            with contextlib.suppress(FileNotFoundError):  # Gone again since the listing.
+                info = entry.stat(follow_symlinks=False)
+                found[entry.name] = (info.st_dev, info.st_ino)
     return found
+
+
+def _empty_lock(folder: Path, name: str) -> bool:
+    """A lock beside a file that is there, with nothing in it. The person's own session of the
+    same program makes one each time it writes its history (D191); it cannot hold any orders."""
+    if not name.endswith(".lock") or not (folder / name.removesuffix(".lock")).is_file():
+        return False
+    lock = folder / name
+    try:
+        info = lock.lstat()
+        if stat.S_ISDIR(info.st_mode):
+            return not any(lock.iterdir())
+        return stat.S_ISREG(info.st_mode) and info.st_size == 0
+    except FileNotFoundError:
+        return True  # Taken away again.
+    except OSError:
+        return False
 
 
 def _prepare(box: Box) -> None:
@@ -171,9 +196,14 @@ class Watch:
         passing = () if at_end else self._box.files  # Its half-written copies come and go.
         for name in sorted(set(now) - set(self._before) - set(self.left)):
             own = name.startswith(self._box.keep) or name in {f"{f}.lock" for f in self._box.files}
-            if not own and not any(name.startswith(f"{f}.") for f in passing):
+            if own or any(name.startswith(f"{f}.") for f in passing):
+                continue
+            if not _empty_lock(self._box.settings, name):
                 self.left.append(name)
-        self.moved = self.moved or any(now.get(n) != mark for n, mark in self._before.items())
+        self.moved = self.moved or any(
+            now.get(n) != mark and not _empty_lock(self._box.settings, n)
+            for n, mark in self._before.items()
+        )
         if self.left or self.moved:
             self.alarm()
 

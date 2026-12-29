@@ -10,6 +10,7 @@ import contextlib
 import os
 import select
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -25,6 +26,7 @@ _PARTIAL = (".crdownload", ".part", ".partial", ".download", ".opdownload", ".ar
 SETTLE_S = 2.0  # A finished file is still this long after its last change.
 LONGEST_S = 30.0  # While a clock time is waited for: a computer that slept notices soon.
 NO_NETWORK_S = 60.0
+MOST_PAUSE_S = 3600.0
 MAX_ENTRIES = 5000
 
 
@@ -91,6 +93,19 @@ def online() -> bool:
     return False
 
 
+def window_open() -> bool:
+    """The window runs routines itself while it is open. It answers `pong` on its own socket."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    try:
+        with socket.socket(socket.AF_UNIX) as link:
+            link.settimeout(1)
+            link.connect(os.path.join(runtime, "zoro", "shell.sock"))
+            link.sendall(b"ping\n")
+            return link.recv(16).startswith(b"pong")
+    except OSError:
+        return False
+
+
 class Service:
     def __init__(
         self,
@@ -100,13 +115,15 @@ class Service:
         start_job: Callable[[], object],
         clock: Callable[[], float] = time.time,
         has_network: Callable[[], bool] = online,
+        busy: Callable[[], bool] = window_open,
     ):
         self._where, self._tell, self._start_job = where, tell, start_job
-        self._clock, self._online = clock, has_network
+        self._clock, self._online, self._busy = clock, has_network, busy
         self._folders = Folders()
         self._downloads: dict[str, Download] = {}
         self._job_after = 0.0  # Not before this: no network, or a job has just been started.
         self._new_files = False
+        self._tried: tuple[float | None, int] = (None, 0)  # The same slot, started so often.
         self.wakes = 0
         where.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -148,13 +165,17 @@ class Service:
         if due or self._new_files:
             if now < self._job_after:
                 waits.append(self._job_after - now)
-            elif not self._online():
+            elif not self._online() or self._busy():
                 waits.append(LONGEST_S)
             else:
                 self._new_files = False
-                self._job_after = now + NO_NETWORK_S
+                slot, times = self._tried
+                times = times + 1 if due and slot == known.next_job else 0
+                self._tried = (known.next_job if due else None, times)
+                pause = min(MOST_PAUSE_S, NO_NETWORK_S * 2**times)  # It did not plan a next time.
+                self._job_after = now + pause
                 self._start_job()
-                waits.append(NO_NETWORK_S)
+                waits.append(pause)
         return max(0.05, min(waits)) if waits else None
 
     def _download(self, wait: state.Wait) -> Download:

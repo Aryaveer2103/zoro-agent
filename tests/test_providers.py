@@ -138,7 +138,10 @@ async def test_tools_wire_contract_and_action_mapping(name, arguments, expected)
                 function["description"]
                 == {
                     "finish": "End with the answer and its evidence call IDs.",
-                    "fail": "End when the goal cannot be completed.",
+                    "fail": (
+                        "End when the goal cannot be completed. "
+                        "That something is not there is an answer: finish."
+                    ),
                 }[function["name"]]
             )
             source = request.output_schema["$defs"][definition]

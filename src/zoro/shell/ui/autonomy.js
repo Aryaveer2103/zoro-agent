@@ -153,8 +153,31 @@
         kit.h("p", { class: "help", text: "Off until you turn it on. They can only read; anything that would change something waits for you as a card." }),
       ])
     );
+    els.background = kit.h("input", { id: "au-background", type: "checkbox" });
+    els.background.addEventListener("change", function () {
+      var want = els.background.checked;
+      els.background.checked = !want;
+      act("background.set", { on: want });
+    });
+    els.backgroundField = kit.h("div", { class: "field" }, [
+      kit.h("label", { for: "au-background", text: "Also when my window is closed" }),
+      els.background,
+      kit.h("p", { class: "help", text: "A small program waits for your timers, downloads and scheduled tasks. It uses about 20 MB, no model and no key." }),
+    ]);
+    scheduled.appendChild(els.backgroundField);
+    els.rModel = kit.h("select", { id: "au-r-model", class: "input" });
+    els.rTokens = input("au-r-tokens", { type: "number", min: "1000", max: "10000000", step: "1000" });
+    [els.rModel, els.rTokens].forEach(function (control) {
+      control.addEventListener("change", function () {
+        act("unattended.model", { model: els.rModel.value, daily_tokens: Number(els.rTokens.value) || 200000 });
+      });
+    });
+    scheduled.appendChild(field("Model for scheduled tasks", els.rModel, "A subscription program is not used while you are away."));
+    scheduled.appendChild(field("At most this many tokens a day", els.rTokens));
     els.schedules = kit.h("ul", { class: "mlist", "aria-live": "polite" });
     scheduled.appendChild(els.schedules);
+    els.reports = kit.h("ul", { class: "mlist", id: "au-reports", "aria-label": "What they found" });
+    scheduled.appendChild(els.reports);
     scheduled.appendChild(buildScheduleForm());
     root.appendChild(scheduled);
 
@@ -196,6 +219,34 @@
     }, { id: "au-wipe" }));
     root.appendChild(notices);
     built = true;
+  }
+
+  function renderBackground(mine) {
+    var back = mine.background || {};
+    els.backgroundField.hidden = !back.possible;
+    els.background.checked = !!back.on;
+    var models = kit.models();
+    var wanted = JSON.stringify([models.map(function (m) { return m.id; }), back.model]);
+    if (els.rModel.dataset.shown !== wanted) {
+      els.rModel.dataset.shown = wanted;
+      els.rModel.textContent = "";
+      els.rModel.appendChild(kit.h("option", { value: "", text: "The model of the window" }));
+      models.forEach(function (m) {
+        els.rModel.appendChild(kit.h("option", { value: m.id, text: m.label || m.id }));
+      });
+      els.rModel.value = back.model || "";
+    }
+    if (document.activeElement !== els.rTokens) {
+      els.rTokens.value = back.daily_tokens || 200000;
+    }
+    els.reports.textContent = "";
+    (mine.reports || []).forEach(function (report) {
+      var words = { done: "Done", failed: "Did not finish", refused: "Did not run", limit: "Did not run" };
+      els.reports.appendChild(kit.h("li", { class: "mrow" }, [
+        kit.h("p", { class: "mtext", text: report.at + "  " + report.name + ": " + (words[report.status] || report.status) }),
+        kit.h("p", { class: "mmeta", text: report.text }),
+      ]));
+    });
   }
 
   function saveRules() {
@@ -250,6 +301,10 @@
     [els.sEveryField, els.sAtField, els.sWhenField, els.sFolderField, els.sExtField].forEach(function (node) {
       box.appendChild(node);
     });
+    els.sPage = input("au-s-page", { placeholder: "The full web address" });
+    els.sRead = input("au-s-read", { placeholder: "A full folder path" });
+    box.appendChild(field("Only when this page changes", els.sPage, "I compare the page without a model. Leave empty to run every time."));
+    box.appendChild(field("Folder it may read when the window is closed", els.sRead, "Leave empty for none."));
     box.appendChild(field("If I miss it", els.sMissed));
     box.appendChild(field("Project", els.sProject, "In a project it reads only that project's memory and is kept in its history."));
     box.appendChild(kit.h("div", { class: "label", text: "Tools it may use" }));
@@ -288,6 +343,12 @@
       kind: els.sKind.value,
       missed: els.sMissed.value,
     };
+    if (els.sPage.value.trim()) {
+      params.page = els.sPage.value.trim();
+    }
+    if (els.sRead.value.trim()) {
+      params.folder = els.sRead.value.trim();
+    }
     if (els.sProject.value) {
       params.project_id = els.sProject.value;
     }
@@ -603,6 +664,7 @@
         return;
       }
       els.unattended.checked = !!mine.unattended;
+      renderBackground(mine);
       if (changed("gate", mine.gate)) {
         renderGate(mine.gate);
       }

@@ -45,3 +45,41 @@ def test_anything_else_stays_refused(name, arguments):
 @pytest.mark.parametrize("body", [b"", b"[]", b'{"error": "x"}', b'{"error": {}}'])
 def test_a_broken_refusal_is_not_an_answer(body):
     assert _rejected_finish(httpx.Response(400, content=body), NAMES) is None
+
+
+def said(raw, names=NAMES):
+    return _rejected_finish(httpx.Response(400, json={"error": {"failed_generation": raw}}), names)
+
+
+def test_an_answer_in_plain_words_is_an_answer_without_evidence():
+    raw = '{"name": "answer", "arguments": Sure! 1. **Boil** it.\n2. Wait "six" minutes.}'
+    text = 'Sure! 1. **Boil** it.\n2. Wait "six" minutes.'
+    assert said(raw) == {"kind": "finish", "result": text, "evidence_call_ids": []}
+    assert said('{"name": "answer", "arguments": It is Canberra."}')["result"] == "It is Canberra."
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        '{"name": "answer", "arguments": It was cut off here',
+        '{"name": "answer", "arguments": {"tool": "x", broken}',
+        '{"name": "answer", "arguments": [1, broken}',
+        '{"name": "web_open", "arguments": go there}',
+        '{"name": "answer", "arguments": }',
+        '{"name": "answer", "arguments": "The set is {a, b}',
+        '{"name": "answer", "arguments": "one"}, {"name": "browser_click", "arguments": "x"}',
+    ],
+)
+def test_other_text_stays_refused(raw):
+    assert said(raw) is None
+
+
+def test_a_real_tool_called_answer_is_never_read_as_words():
+    assert said('{"name": "answer", "arguments": hello}', {**NAMES, "answer": "x.answer"}) is None
+
+
+def test_an_answer_in_valid_json_is_decoded():
+    raw = json.dumps({"name": "answer", "arguments": 'One\ntwo "quoted" café'})
+    assert said(raw)["result"] == 'One\ntwo "quoted" café'
+    assert said('{"name": "answer", "arguments": "42"}')["result"] == "42"

@@ -23,6 +23,7 @@ SAMPLE_SLOTS = {
     "gate.enforce": {},
     "gate.loosen": {},
     "unattended.on": {},
+    "background.on": {},
     "schedule.create": {"tools": 3},
     "schedule.delete": {},
     "schedule.enable": {},
@@ -51,7 +52,17 @@ LABELS = {
     "gate.enforce": ["Now", "After", "What happens"],
     "gate.loosen": ["Now", "After", "What happens"],
     "unattended.on": ["What happens"],
-    "schedule.create": ["Name", "Goal", "When", "Tools", "Project", "What happens"],
+    "background.on": ["What happens", "What is added"],
+    "schedule.create": [
+        "Name",
+        "Goal",
+        "When",
+        "Tools",
+        "Project",
+        "Folder it may read",
+        "Only when this page changes",
+        "What happens",
+    ],
     "schedule.delete": ["Schedule", "What happens"],
     "schedule.enable": ["Schedule", "What happens"],
     "queue.discard": ["Waiting step", "What happens"],
@@ -157,4 +168,11 @@ def test_long_data_is_cut_before_it_is_shown():
     built = card("memory.delete", text="y" * 5000, kind="fact")
     memory = next(f for f in built.facts if f.label == "Memory").value
     assert len(memory) <= decisions.FACT_CHARS + 8  # two quotes and the escaped ellipsis
-    assert memory.endswith('\\u2026"')
+    assert memory.endswith('…"')
+    # The same sign in the data itself stays an escape: a card never hides what the text holds.
+    assert (
+        "\\u2026"
+        in next(
+            f for f in card("memory.delete", text="a…b", kind="fact").facts if f.label == "Memory"
+        ).value
+    )

@@ -2,6 +2,9 @@
 
     .venv/bin/python scripts/record_demo.py OUTPUT_FOLDER [--model groq:openai/gpt-oss-20b]
 
+One task three times over: done once by the model, repeated for new files by the shortcut that Zoro
+kept (no model), and taken back with one click (D187).
+
 Everything runs in a private headless desktop (tests/private_desktop.py) with its own home and
 data folder. Only the model key comes from the person's own keyring: Zoro reads it itself, and this
 script never sees it. Voice, desktop control and notifications are off. Linux only."""
@@ -29,10 +32,17 @@ FILES = {
     "report.docx": b"example document",
 }
 
+NEW = ("invoice-april.pdf", "beach.jpg", "concert.mp3", "letter.docx", "map.png")
+
 
 def inside(folder: Path, model: str) -> None:
     """Runs in the private desktop."""
     os.environ["DBUS_SESSION_BUS_ADDRESS"] = os.environ["ZORO_DEMO_KEYRING_BUS"]
+    if model.startswith("claude-code:"):  # The person's own program, where it is installed.
+        for name in ("CONFIG", "DATA", "CACHE", "STATE"):  # Everything of Zoro and GTK stays here.
+            os.environ[f"XDG_{name}_HOME"] = str(folder / "home" / name.lower())
+        os.environ["HOME"] = os.environ["ZORO_DEMO_HOME"]
+        os.environ["PATH"] += os.pathsep + os.environ["ZORO_DEMO_HOME"] + "/.local/bin"
     import webview
 
     import zoro.shell.app as app
@@ -72,7 +82,7 @@ def inside(folder: Path, model: str) -> None:
         window.events.loaded.wait(30)
 
         def press(selector: str) -> None:
-            window.run_js(f"document.querySelector({json.dumps(selector)}).click()")
+            window.run_js(f"document.querySelector({json.dumps(selector)}).click(); null")
 
         def wait(what: str, seconds: float) -> bool:
             end = time.monotonic() + seconds
@@ -84,6 +94,34 @@ def inside(folder: Path, model: str) -> None:
                 time.sleep(0.1)
             return False
 
+        def task(name: str) -> None:
+            window.run_js("document.getElementById('command').focus()")
+            subprocess.run(["wtype", "-d", "22", GOAL])
+            time.sleep(0.6)
+            mark(f"{name} sent")
+            before = (view.get("result") or {}).get("receipt")
+            press("#send")
+            end = time.monotonic() + 10  # Until it has begun, or is over already.
+            while (
+                time.monotonic() < end and not view.get("running") and view.get("approval") is None
+            ):
+                if (view.get("result") or {}).get("receipt") not in (None, before):
+                    break
+                time.sleep(0.05)
+            for _ in range(6):  # At most six questions; every one is shown before the answer.
+                if not wait("question or end", 150) or view.get("approval") is None:
+                    break
+                mark(f"{name} question")
+                time.sleep(2.5)
+                subprocess.run(["wtype", "-M", "ctrl", "-k", "Return", "-m", "ctrl"])
+                time.sleep(0.5)
+            wait("done", 120)
+            mark(f"{name} done")
+            mark("files: " + ", ".join(tree(folder / "Downloads")))
+            receipt = (view.get("result") or {}).get("receipt") or {}
+            spent = {k: receipt.get(k) for k in ("seconds", "waited", "model_calls", "tokens")}
+            mark(f"{name} spent: {json.dumps(spent)}")
+
         try:
             end = time.monotonic() + 60
             while not view.get("ready") and time.monotonic() < end:
@@ -91,31 +129,28 @@ def inside(folder: Path, model: str) -> None:
             time.sleep(1)
             threading.Thread(target=record, daemon=True).start()
             time.sleep(1.5)
-            window.run_js("document.getElementById('command').focus()")
-            subprocess.run(["wtype", "-d", "28", GOAL])
-            time.sleep(0.8)
-            mark("sent")
-            press("#send")
+            task("first")
+            time.sleep(3)
+            subprocess.run(["wtype", "-M", "ctrl", "2", "-m", "ctrl"])
+            time.sleep(0.7)
+            press("#memory-tabs button:nth-child(2)")
+            time.sleep(1)
+            mark("offer")
+            press("#skill-offer-review")
+            time.sleep(3.5)
+            subprocess.run(["wtype", "-M", "ctrl", "-k", "Return", "-m", "ctrl"])
             time.sleep(1.5)
-            for _ in range(6):  # At most six questions; every one is shown before the answer.
-                if not wait("question or end", 150) or view.get("approval") is None:
-                    break
-                mark("question")
-                time.sleep(3.5)
-                subprocess.run(["wtype", "-M", "ctrl", "-k", "Return", "-m", "ctrl"])
-                time.sleep(1)
-            wait("done", 120)
-            mark("done")
+            mark("saved")
+            for name in NEW:
+                (folder / "Downloads" / name).write_bytes(b"example")
             mark("files: " + ", ".join(tree(folder / "Downloads")))
-            time.sleep(6)
-            window.run_js("(document.getElementById('rewind') || {click() {}}).click()")
+            subprocess.run(["wtype", "-M", "ctrl", "1", "-m", "ctrl"])
+            time.sleep(1)
+            task("second")
+            time.sleep(4)
             mark("take back")
-            time.sleep(2)
-            if view.get("approval") is not None:
-                mark("question")
-                time.sleep(3)
-                subprocess.run(["wtype", "-M", "ctrl", "-k", "Return", "-m", "ctrl"])
-            time.sleep(5)
+            window.run_js("(document.getElementById('rewind') || {click() {}}).click()")
+            time.sleep(4)
             mark("files: " + ", ".join(tree(folder / "Downloads")))
         finally:
             stop.set()
@@ -158,6 +193,7 @@ def main() -> None:
         timeout=420,
         floating=True,
         extra={
+            "ZORO_DEMO_HOME": str(Path.home()),
             "ZORO_DEMO_KEYRING_BUS": os.environ["DBUS_SESSION_BUS_ADDRESS"],
             "LOCALAPPDATA": str(folder / "data"),
             "PLAYWRIGHT_BROWSERS_PATH": str(Path.home() / ".cache/ms-playwright"),

@@ -13,6 +13,7 @@ Per step the provider only reads what the runtime shows a model (the recent obse
   run before the write is even proposed;
 - a step saved on a page checks that the live page is the same origin and path;
 - a step that led somewhere else than when it was saved ends the replay after it;
+- sorting a folder by type looks into the folder first and makes a new plan from the saved rule;
 - an error or a missing tool stops it: nothing is retried or skipped.
 
 Where it stops, the person's chosen model goes on from that step in the same task (D179), under the
@@ -30,12 +31,14 @@ from zoro.agent.state import AgentState, Observation
 from zoro.contracts import JsonObject, Usage
 from zoro.evals import views
 from zoro.intelligence.generative.base import Generation, GenerationRequest
-from zoro.memory import privacy
+from zoro.memory import privacy, sorting
 from zoro.memory.errors import MemoryRefused
-from zoro.memory.skills import Replay, Step, render, step_line
+from zoro.memory.skills import SORT, Replay, Step, render, step_line
 from zoro.policy.approvals import _display
+from zoro.tools.workspace.mutation_contracts import MAX_MOVES
 
 MAX_EVIDENCE = 8
+LIST = "workspace.list"
 
 
 def replay_goal(ready: Replay) -> str:
@@ -89,6 +92,7 @@ class ReplayRuntime(AgentRuntime):
         except HandOver as why:
             self._tell(str(why))
             state.observations.append(self.model.left(str(why)))
+        self._rest.taken_over = self.taken_over
         self._rest.guard = self.guard  # A "no" to a saved step is a "no" to the model too.
         await self._rest._loop(state, deadline)
 
@@ -104,6 +108,8 @@ class SkillReplayProvider:
         self._expect: str | None = None  # The tool whose result we are waiting to read.
         self._advance = False  # Whether that result completes a saved step.
         self._view: dict[str, JsonValue] | None = None
+        self._listing: dict[str, Any] | None = None  # The folder as it is now, for sorting (D187).
+        self._sorted = ""
 
     async def generate(self, request: GenerationRequest) -> Generation:
         return Generation(
@@ -135,6 +141,8 @@ class SkillReplayProvider:
             args: dict[str, Any] = {k: _render(v, self._params) for k, v in step.args.items()}
         except MemoryRefused as exc:
             return self._stop(f"Step {number} would be too large, so I stopped: {exc}")
+        if step.tool == SORT:
+            return self._sort(args, number, request)
         if step.target is not None:
             if self._view is None:
                 if "browser.get_page_state" not in self._tools:
@@ -161,11 +169,34 @@ class SkillReplayProvider:
             return self._differs(f"Step {number} ({self._expect}) did not work ({code}); I stopped")
         data = last.get("data")
         self._view = data if isinstance(data, dict) and views.is_view(data) else None
+        self._listing = data if isinstance(data, dict) and self._expect == LIST else None
+        if self._expect == SORT and (data or {}).get("status") != "applied":
+            return self._differs("Not all files could be moved, so I stopped")
         self._expect = None
         if self._advance:
             self._index += 1
             return self._check(self._steps[number - 1], number)
         return None
+
+    def _sort(self, args: dict[str, Any], number: int, request: GenerationRequest) -> JsonObject:
+        """Look at the folder now, then propose the moves that the saved rule gives for it."""
+        folder = str(args["folder"])
+        if self._listing is None:
+            if LIST not in self._tools:
+                return self._differs("I can't look into the folder here, so I stopped")
+            return self._call(LIST, {"path": folder}, advance=False)
+        moves = sorting.plan(folder, str(args["rule"]), self._listing)
+        self._listing = None
+        if moves is None:
+            return self._differs("I couldn't see the whole folder, so I stopped")
+        if len(moves) > MAX_MOVES:
+            return self._differs(f"{len(moves)} files are too many for one plan, so I stopped")
+        if moves:
+            self._sorted = f" Moved {sorting.counted(moves)}. Other files stay where they are."
+            return self._call(SORT, {"moves": moves}, advance=True)
+        self._sorted = " There is nothing to sort: no file of these types is there."
+        self._index = number
+        return self._decide(request)
 
     def _check(self, step: Step, number: int) -> JsonObject | None:
         """The result of a step that has just run, against what it led to when it was saved."""
@@ -228,7 +259,8 @@ class SkillReplayProvider:
         steps = len(self._steps)
         return {
             "kind": "finish",
-            "result": f"{replay_goal(self._ready)}: {steps} steps followed.{self._read(request)}",
+            "result": f"{replay_goal(self._ready)}: {steps} step{'' if steps == 1 else 's'} "
+            f"followed.{self._sorted}{self._read(request)}",
             "evidence_call_ids": list[JsonValue](ids[-MAX_EVIDENCE:]),
         }
 

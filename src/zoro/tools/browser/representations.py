@@ -37,8 +37,14 @@ _MAX_ARIA_CHARS = 8000  # Playwright's tree is unbounded (140,741 chars for 2,00
 _VISIBLE_TEXT = """limit => {
     const visible = el => el && el.getClientRects().length > 0
         && getComputedStyle(el).visibility !== 'hidden';
-    const root = Array.from(document.querySelectorAll('main,article')).find(visible)
-        || document.body;
+    // The main part; without one, the article; with several (a list of products or news), the
+    // smallest part of the page that holds them all.
+    const shown = what => Array.from(document.querySelectorAll(what)).filter(visible);
+    const articles = shown('article');
+    let root = shown('main,[role=main]')[0] || articles[0] || document.body;
+    if (articles.includes(root))
+        while (root !== document.body && !articles.every(a => root.contains(a)))
+            root = root.parentElement;
     if (!visible(root) || root.isContentEditable) return '';
     const editable = el => el.isContentEditable
         || Array.from(el.querySelectorAll('[contenteditable]')).some(e => e.isContentEditable);

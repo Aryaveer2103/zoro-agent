@@ -88,7 +88,8 @@ async def test_a_scheduled_task_never_uses_a_subscription(tmp_path):
     h = Harness(tmp_path, write_then_finish())
     await h.start()
     h.core._session.model = EngineModel(Program(EngineStatus(installed=True)), "x")
-    h.core.autonomy.service = SimpleNamespace()
+    unattended = SimpleNamespace(model="")
+    h.core.autonomy.service = SimpleNamespace(config=SimpleNamespace(unattended=unattended))
     fire = SimpleNamespace(schedule=SimpleNamespace(name="Morning"))
     assert await h.core.run_fire(fire) == "failed"
     assert "Scheduled tasks do not use a subscription" in h.texts()

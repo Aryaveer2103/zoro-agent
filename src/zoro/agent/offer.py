@@ -31,18 +31,23 @@ GROUPS: dict[str, tuple[str, tuple[str, ...]]] = {
     "web": ("search the web, read a public page", ("web.",)),
     "browser": (
         "open a page and see it",
-        ("browser.navigate", "browser.get_page_state", "browser.scroll", "browser.wait_for"),
+        (
+            "browser.navigate",
+            "browser.get_page_state",
+            "browser.extract_text",
+            "browser.scroll",
+            "browser.wait_for",
+        ),
     ),
     "browser_act": (
         "click, type and choose on a page",
         ("browser.click", "browser.type", "browser.select"),
     ),
     "browser_more": (
-        "tabs, screenshot, extract text, download, upload",
+        "tabs, screenshot, download, upload",
         (
             "browser.tab",
             "browser.screenshot",
-            "browser.extract_text",
             "browser.look",
             "browser.download",
             "browser.upload",

@@ -275,6 +275,20 @@ def prepared(ask):
 
 @REAL_WORKSPACE
 @LINUX
+def test_steps_without_a_model_are_not_counted_as_model_calls():
+    state = AgentState(goal="Sort", status=Status.COMPLETED, model_calls=3)
+    state.usage = [Usage(provider="skill-replay", model_calls=0, cost_usd=0.0)] * 3
+    receipt = run.make(state, lambda name: False)
+    assert (receipt.model_calls, receipt.tokens) == (0, "0")
+    state.model_calls += 1  # The shortcut stopped and the model went on.
+    state.usage = [*state.usage, Usage(provider="x", input_tokens=90, output_tokens=10)]
+    receipt = run.make(state, lambda name: False)
+    assert (receipt.model_calls, receipt.tokens) == (1, "100")
+    gauge = fuel.Fuel()
+    gauge.add(state.usage[0], 9_000)
+    assert gauge.used == 0 and gauge.view(state)["calls"] == 1
+
+
 async def test_rewind_puts_back_the_folder_a_program_worked_in(tmp_path):
     exchange, store = tmp_path / "exchange", tmp_path / "store"
     (exchange / "sub").mkdir(parents=True)

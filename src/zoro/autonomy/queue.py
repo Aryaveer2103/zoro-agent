@@ -186,7 +186,7 @@ class ApprovalQueue:
         self.path = path
         self.expiry = timedelta(days=expiry_days)
         self._now = now or (lambda: datetime.now(UTC))
-        self._worker = Worker("zoro-queue")
+        self._worker = Worker("zoro-queue", path.with_name(".lock"))
         self.hook = hook  # Crash tests only: called at each boundary, may raise.
 
     @property

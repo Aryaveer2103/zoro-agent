@@ -73,6 +73,10 @@ class Schedule(Model):
     when: str | None = None
     trigger: Trigger | None = None
     missed: Literal["skip", "run_once"] = "skip"
+    # D182: the folder a routine may read while the window is closed, and a page that must have
+    # changed since the last time before any model is asked. Both are on the person's card.
+    folder: str | None = Field(default=None, min_length=1, max_length=400)
+    page: str | None = Field(default=None, min_length=8, max_length=400)
     late_s: int = Field(default=3600, ge=60, le=86400)
     max_runs_per_day: int = Field(default=6, ge=1, le=48)
     max_iterations: int = Field(default=8, ge=1, le=20)
@@ -100,6 +104,20 @@ class Schedule(Model):
     def _printable(cls, value: str) -> str:
         if any(not (c.isprintable() or c in "\n\t") for c in value):
             raise ValueError("Text must be plain")
+        return value
+
+    @field_validator("folder")
+    @classmethod
+    def _folder_ok(cls, value: str | None) -> str | None:
+        if value is not None and (not Path(value).is_absolute() or not value.isprintable()):
+            raise ValueError("A folder is a full path")
+        return value
+
+    @field_validator("page")
+    @classmethod
+    def _page_ok(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"https?://[^\s\"<>@]+", value):
+            raise ValueError("A page is a web address without a name and password in it")
         return value
 
     @model_validator(mode="after")
@@ -204,7 +222,7 @@ class Document(Model):
 class ScheduleStore:
     def __init__(self, path: Path):
         self.path = path
-        self._worker = Worker("zoro-schedules")
+        self._worker = Worker("zoro-schedules", path.with_name(".lock"))
 
     async def load(self) -> Document:
         def job() -> Document:

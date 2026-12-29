@@ -11,6 +11,7 @@
 <script src="memory.js" defer></script>
 <script src="autonomy.js" defer></script>
 <script src="knights.js" defer></script>
+<script src="jobs.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -106,6 +107,7 @@
         <h2 id="card-title">Before I do this</h2>
         <p class="persona-line" id="card-line"></p>
         <p class="knight-chip" id="card-knight" hidden></p>
+        <p class="job-chip" id="card-job" hidden></p>
         <div class="gate" id="card-gate" hidden>
           <p class="gate-line" id="card-gate-line" role="status"></p>
           <p class="gate-reason" id="card-gate-reason"></p>
@@ -141,6 +143,8 @@
         <p class="transcript" id="transcript" aria-live="polite"></p>
         <p class="voice-status" id="voice-status" role="status"></p>
       </div>
+
+      <section class="jobs" id="jobs" aria-label="Jobs beside this one" hidden></section>
 
       <form class="composer" id="bar" autocomplete="off">
         <label class="sr-only" for="command">Tell Zoro what to do</label>

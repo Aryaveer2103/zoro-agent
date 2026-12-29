@@ -1,5 +1,6 @@
 """The fuel gauge (D152): an estimate before a task, live use, and a hard limit."""
 
+import asyncio
 from collections.abc import Sequence
 from statistics import median
 
@@ -17,9 +18,15 @@ _CHARS_PER_TOKEN = 3  # Low on purpose: an estimate that is too high stops too e
 _ANSWER = 1500
 
 
+def calls(state: AgentState) -> int:
+    """How often a model was really asked. A step from a saved shortcut or an exact command asks
+    none, and its usage says so."""
+    return state.model_calls - sum(u.model_calls == 0 for u in state.usage)
+
+
 def tokens(usage: Sequence[Usage]) -> int | None:
     """None when any call did not report: a partial sum would look like the whole."""
-    counts = [(u.input_tokens, u.output_tokens) for u in usage]
+    counts = [(u.input_tokens, u.output_tokens) for u in usage if u.model_calls != 0]
     if any(i is None or o is None for i, o in counts):
         return None
     return sum((i or 0) + (o or 0) for i, o in counts)
@@ -55,6 +62,8 @@ class Fuel:
         self.limit, self.used, self.guessed = limit, 0, False
 
     def add(self, usage: Usage, request_bytes: int) -> None:
+        if usage.model_calls == 0:
+            return  # Zoro's own code; no model was asked.
         if usage.input_tokens is None or usage.output_tokens is None:
             self.guessed = True
             self.used += request_bytes // _CHARS_PER_TOKEN + _ANSWER
@@ -66,7 +75,7 @@ class Fuel:
             "used": self.used,
             "limit": self.limit,
             "guessed": self.guessed,
-            "calls": state.model_calls if state is not None else 0,
+            "calls": calls(state) if state is not None else 0,
         }
 
 
@@ -93,6 +102,9 @@ class FueledProvider:
         except ProviderError as exc:
             if exc.code in {"invalid_model_output", "provider_bad_response", "provider_timeout"}:
                 self.fuel.add(Usage(), size)  # An answer came, or may have: it was paid for.
+            raise
+        except asyncio.CancelledError:
+            self.fuel.add(Usage(), size)  # Cut off by a time limit or a stop: it was sent.
             raise
         self.fuel.add(result.usage, size)
         return result

@@ -26,10 +26,10 @@ from pydantic import Field, ValidationError
 
 from zoro.contracts import Model, Usage
 from zoro.intelligence.generative.base import Generation, GenerationRequest, ProviderError
-from zoro.intelligence.generative.compatible import _tool_action, _tool_functions
+from zoro.intelligence.generative.compatible import _one_call, _tool_action, _tool_functions
 from zoro.intelligence.generative.credentials import CredentialStore
 from zoro.intelligence.generative.native import ResponsesProvider
-from zoro.intelligence.generative.writing import WRITING, result_so_far
+from zoro.intelligence.generative.writing import WRITING, FirstCall, result_so_far
 from zoro.product import NAME
 
 ISSUER = "https://auth.openai.com"
@@ -557,6 +557,14 @@ class ChatGPTProvider(ResponsesProvider):
             )
         return ProviderError("provider_http_error", f"Provider returned HTTP {status}")
 
+    @staticmethod
+    def _first_call(items: list[Any], first: FirstCall) -> None:
+        calls = [i for i in items if isinstance(i, dict) and i.get("type") == "function_call"]
+        if len(calls) == 1 and calls[0] is items[-1]:
+            call = calls[0]
+            if call.get("namespace") in (None, _NAMESPACE):
+                first.look(str(call.get("name")), str(call.get("arguments")), complete=True)
+
     async def _generate(self, request: GenerationRequest) -> Generation:
         start = perf_counter()
         functions, names = _tool_functions(request)
@@ -567,6 +575,8 @@ class ChatGPTProvider(ResponsesProvider):
         }
         items: list[Any] = []
         write, written, answering = WRITING.get(), "", False
+        first = FirstCall(lambda call: _one_call(call, names))
+        planning = False
         final: dict[str, Any] | None = None
         try:
             async with self.client.stream(
@@ -596,12 +606,17 @@ class ChatGPTProvider(ResponsesProvider):
                         item = event.get("item")
                         written = ""
                         answering = isinstance(item, dict) and item.get("name") == "finish"
+                        planning = isinstance(item, dict) and item.get("name") == "plan"
                     elif kind == "response.function_call_arguments.delta":
                         if write is not None and answering:
                             written += str(event.get("delta", ""))
                             write(result_so_far(written))
+                        elif planning and not items:
+                            written += str(event.get("delta", ""))
+                            first.look("plan", written, complete=False)
                     elif kind == "response.output_item.done":
                         items.append(event.get("item"))
+                        self._first_call(items, first)
                     elif kind == "response.completed":
                         final = event["response"]
                         break

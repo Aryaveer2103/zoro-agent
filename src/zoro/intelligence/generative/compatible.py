@@ -4,6 +4,8 @@ import asyncio
 import json
 import math
 import re
+from contextlib import suppress
+from contextvars import ContextVar
 from time import monotonic, perf_counter
 from typing import Any, Literal
 
@@ -74,7 +76,8 @@ _TOOLS_INSTRUCTIONS = (
 )
 _TERMINAL_DESCRIPTIONS = {
     "finish": "End with the answer and its evidence call IDs.",
-    "fail": "End when the goal cannot be completed.",
+    "fail": "End when the goal cannot be completed. "
+    "That something is not there is an answer: finish.",
 }
 _HTTP_ERROR_BODY_LIMIT = 64 * 1024
 
@@ -197,10 +200,36 @@ def _misnamed_finish(name: Any, arguments: Any, names: dict[str, str]) -> JsonOb
     return {"kind": "finish", **arguments}
 
 
+# A whole answer in plain words where arguments belong. Without the closing brace it was cut off.
+_SAID = re.compile(r'\{"name": ?"answer", ?"arguments": ?("?)([^\s"{\[].*?)("?)\}\s*', re.DOTALL)
+
+
+def _in_words(text: str) -> JsonObject | None:
+    with suppress(ValueError):
+        if isinstance(json.loads(text), dict | list):
+            return None  # Arguments after all, not words.
+    text = text.strip()
+    return {"kind": "finish", "result": text, "evidence_call_ids": []} if text else None
+
+
+def _plain_answer(raw: str, names: dict[str, str]) -> JsonObject | None:
+    said = _SAID.fullmatch(raw) if "answer" not in names else None
+    if said is None or '"name":' in said[2]:  # Cut off, or something else came after it.
+        return None
+    return _in_words(said[2]) if not said[1] or said[3] else None
+
+
 def _rejected_finish(response: httpx.Response, names: dict[str, str]) -> JsonObject | None:
     """The same, when the provider itself refused the made-up name and returned what was written."""
     try:
-        written = json.loads(response.json()["error"]["failed_generation"])
+        raw = response.json()["error"]["failed_generation"]
+        try:
+            written = json.loads(raw)
+        except ValueError:
+            return _plain_answer(raw, names)
+        words = written["arguments"]
+        if written["name"] == "answer" and "answer" not in names and isinstance(words, str):
+            return _in_words(words)
         return _misnamed_finish(written["name"], written["arguments"], names)
     except (ValueError, TypeError, KeyError, RecursionError):
         return None
@@ -326,6 +355,15 @@ def _plan_steps(arguments: JsonObject, names: dict[str, str]) -> list[JsonValue]
             raise ValueError
         steps.append({"name": names[step["tool"]], "arguments": inner})
     return steps
+
+
+_NAMES: ContextVar[dict[str, str] | None] = ContextVar("zoro_tool_names", default=None)
+
+
+def _one_call(call: dict[str, Any], names: dict[str, str]) -> JsonObject:
+    """One function call of an answer that is still being written (D183)."""
+    body = {"choices": [{"message": {"tool_calls": [{"function": call}]}}]}
+    return _tool_action(httpx.Response(200, json=body), names)[0]
 
 
 def _tool_action(response: httpx.Response, names: dict[str, str]) -> tuple[JsonObject, _TokenUsage]:
@@ -483,12 +521,14 @@ class CompatibleProvider:
         await asyncio.sleep(seconds)  # Cancellable inside the existing runtime deadline.
 
     async def _send(self, url: str, **kwargs: Any) -> httpx.Response:
+        names = _NAMES.get()
+        first = writing.FirstCall(lambda call: _one_call(call, names)) if names else None
         # Bound decoded bodies too (including compressed responses); release on cancellation.
         body = bytearray()
         async with self.client.stream("POST", url, **kwargs) as response:
             write = WRITING.get() if kwargs.get("json", {}).get("stream") else None
             if write is not None and response.status_code == 200:
-                return await writing.read(response, self._scrubbed(write))
+                return await writing.read(response, self._scrubbed(write), first)
             async for chunk in response.aiter_bytes(65536):
                 if len(body) + len(chunk) > 1_048_576:
                     raise ProviderError("provider_bad_response", "Provider response exceeded 1 MiB")
@@ -701,6 +741,7 @@ class CompatibleProvider:
         if limit is not None:
             payload[self.output_limit] = limit
 
+        known = _NAMES.set(names or None)
         try:
             response = await self._post(payload, "/chat/completions")
         except ProviderError as exc:
@@ -721,6 +762,8 @@ class CompatibleProvider:
                 latency_ms=(perf_counter() - start) * 1000,
             )
             return Generation(data=finish, usage=spent)
+        finally:
+            _NAMES.reset(known)
 
         if self.action_format == "tools":
             data, token_usage = _tool_action(response, names)

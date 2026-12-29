@@ -22,6 +22,7 @@ from zoro.intelligence.generative.base import GenerativeModelProvider
 from zoro.intelligence.generative.compatible import CompatibleProvider
 from zoro.policy.approvals import ApprovalDecision, PendingApproval
 from zoro.telemetry import event
+from zoro.tools.base import ToolError
 from zoro.tools.browser.playwright_backend import PlaywrightBackend
 from zoro.tools.browser.tools import register_browser_tools, register_look, register_upload
 from zoro.tools.registry import ToolRegistry
@@ -35,6 +36,16 @@ from zoro.tools.workspace.write_capability import WorkspaceWriteCapability
 
 Approval = Callable[[PendingApproval], Awaitable[ApprovalDecision]]
 Checkpoint = Callable[[], Awaitable[None]]
+
+
+# A step or a card between two answers takes longer than the 5 s that httpx keeps a connection.
+KEEP_WARM = httpx.Limits(max_connections=20, max_keepalive_connections=5, keepalive_expiry=120)
+
+_DOUBTS = {
+    "loading": "the page is still loading something",
+    "invalid": "the page marks a field that you filled as wrong",
+    "missing": "a required field of the form that you filled is still empty",
+}
 
 
 @dataclass
@@ -68,6 +79,26 @@ class Session:
         """Whether pages can show what only this person sees: their own profile, or a browser they
         used themselves since it opened (take over, or a field Zoro does not fill in; D170)."""
         return self.signed_in or bool(getattr(self.browser, "person_used", False))
+
+    async def doubts(self, state: AgentState) -> str | None:
+        """D183: what on the page speaks against "done", in fixed words. No text of the page."""
+        look = getattr(self.browser, "doubts", None)
+        used = any(
+            r.status == "succeeded" and r.call.name.startswith("browser.") for r in state.tool_calls
+        )
+        if look is None or not used:
+            return None
+        try:
+            found = await look()
+        except ToolError:  # There is no page any more.
+            return None
+        said = [_DOUBTS[code] for code in found if code in _DOUBTS]
+        if not said:
+            return None
+        return (
+            f"Before you finish: {'; '.join(said)}. Look at the page again. "
+            "If the goal is really reached, finish again."
+        )
 
 
 async def add_read_grant(session: Session, root: Path) -> None:
@@ -197,7 +228,9 @@ async def open_session(
             )
             if workspace is not None:
                 writer.require_same_root(workspace)
-        client = await stack.enter_async_context(httpx.AsyncClient(timeout=timeout))
+        client = await stack.enter_async_context(
+            httpx.AsyncClient(timeout=timeout, limits=KEEP_WARM)
+        )
         provider: GenerativeModelProvider
         if provider_factory is not None:
             # The factory owns the provider (the shell's model hub). With no model chosen yet
@@ -345,6 +378,7 @@ async def run_goal(
     approval: Approval,
     *,
     checkpoint: Checkpoint | None = None,
+    taken_over: Callable[[], bool] | None = None,
     project_id: str | None = None,
     skill: tuple[str, int] | None = None,
     gate: Any = None,
@@ -373,7 +407,9 @@ async def run_goal(
 
         registry = GatedRegistry(registry, gate, state)
     try:
-        await _runtime(session, registry, approval, checkpoint).run(state)
+        runtime = _runtime(session, registry, approval, checkpoint)
+        runtime.taken_over = taken_over
+        await runtime.run(state)
     finally:
         try:
             path = write_state(state, session.artifact_root)
@@ -420,6 +456,7 @@ def _model_runtime(
             approval=approval,
             checkpoint=checkpoint,
             signed_in=session.private_pages,
+            doubts=session.doubts,
         )
     from zoro.engines.runtime import EngineRuntime
     from zoro.task.fuel import FueledProvider
@@ -434,6 +471,7 @@ def _model_runtime(
         approval=approval,
         checkpoint=checkpoint,
         signed_in=session.private_pages,
+        doubts=session.doubts,
         spend=fueled.spend if fueled is not None else lambda _: True,
         hand_over=relay.hand_over if isinstance(relay, RelayProvider) else None,
         tell=session.tell,

@@ -12,6 +12,7 @@ import dataclasses
 import json
 import math
 import shutil
+import sys
 import threading
 import time
 from collections import deque
@@ -31,8 +32,13 @@ from zoro.autonomy.away import AwayApproval, AwayRegistry
 from zoro.autonomy.gate import GateMode, GateOutcome, WriteGate, site_of
 from zoro.autonomy.scheduler import Fire
 from zoro.autonomy.service import AutonomyService
+from zoro.autonomy.spent import Spent
+from zoro.autonomy.unattended import LIMIT, MOST_PER_RUN, Pages, page_mark
+from zoro.background import window as waiting_window
 from zoro.contracts import exception_chain
 from zoro.engines.base import engine_of
+from zoro.intelligence.generative.base import ProviderError
+from zoro.intelligence.generative.credentials import CredentialError
 from zoro.intelligence.generative.writing import WRITING
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.replay import SkillReplayProvider, replay_config, replay_goal
@@ -58,14 +64,22 @@ from zoro.routing.fast_path import fast_config
 from zoro.session import Session, run_goal, write_state
 from zoro.shell.autonomy_panel import AutonomyPanel
 from zoro.shell.events import EventLog, clean, strip_direction
+from zoro.shell.jobs import MOST, Job, JobsPanel
 from zoro.shell.knights_panel import KnightsPanel
 from zoro.shell.memory_panel import MemoryPanel
+from zoro.shell.start import routine_model
+from zoro.task.fuel import Fuel, FueledProvider
 from zoro.task.permission import WORDS, Mode
 from zoro.task.relay import Handover
 from zoro.task.run import TaskRun, load_habits, rewind_task
 from zoro.task.shadow import ShadowError
 from zoro.tools.base import ToolError
 
+_WAITED = {
+    "timer": Notice.TIMER,
+    "done": Notice.DOWNLOADED,
+    "stopped": Notice.DOWNLOAD_STOPPED,
+}
 ARMING_S = 0.6  # Approve/deny input this soon after the card appears is ignored.
 EXPIRY_S = 600.0  # An unanswered approval is denied after 10 minutes.
 NOTIFY_AFTER_S = 15.0  # A shorter task ends while the person is still looking.
@@ -130,6 +144,7 @@ class _Pending:
     gate_mode: GateMode = GateMode.OFF
     refused_by: Refuser = "person"  # Who said no, when the answer is no (D104).
     knight: dict[str, Any] | None = None  # Phase K: which knight asks (facts, never authority).
+    job: Job | None = None  # D185: a job beside the window's own task asks.
 
 
 class ShellCore:
@@ -160,6 +175,8 @@ class ShellCore:
         self._task: asyncio.Task[None] | None = None
         self._state: AgentState | None = None
         self._pending: _Pending | None = None
+        self._inbox = asyncio.Lock()  # D185: one card at a time, first come, first shown.
+        self._in_line: list[Job | None] = []  # Who waits for the card; None is the own task.
         self._take_over = "none"  # none, requested or active
         self._resume: asyncio.Event | None = None
         self._result: dict[str, Any] | None = None
@@ -197,8 +214,12 @@ class ShellCore:
         self._apps_changed = False
         self.memory = MemoryPanel(self, log)  # Phase 6 (D92): the viewer and its decision cards.
         self._gate: WriteGate | None = None  # Phase 7 (D99): the write check, when one is wired.
-        self.autonomy = AutonomyPanel(self, log)  # Phase 7 (D98): journal, schedules, watching.
+        self.autonomy: AutonomyPanel = AutonomyPanel(
+            self, log
+        )  # Phase 7 (D98): journal, schedules, watching.
+        self.routine_model: Callable[[Any, str], Any] = routine_model
         self.autonomy_factory: Callable[[], Awaitable[AutonomyService | None]] | None = None
+        self.jobs = JobsPanel(self)  # D185: up to two jobs beside the window's own task.
         self.knights = KnightsPanel(self, log)  # Phase K (D113-D114): off; one task per yes.
         # Phase 9 (D119): a RoutingPanel only when the owner started the shell with an enabled
         # routing file. None (the default) leaves every path below exactly as before.
@@ -212,7 +233,8 @@ class ShellCore:
         self._run_info: TaskRun | None = None
         self.quick_on = True  # D176: 100 phrases, 0 wrong actions.
         self._last_quick: Quick | None = None
-        self._timers = quick_local.Timers(self._rang)
+        self._timers = quick_local.Timers(self._rang, lambda: self.autonomy.background_folder)
+        self._waiting: asyncio.Task[None] | None = None  # For a download (D182).
         self._note: str | None = None  # What a rehearsal did to the real folder (D154).
         self.remote: RemoteHooks | None = None
         self.notify: Callable[[Notice], Awaitable[bool]] | None = None
@@ -246,6 +268,7 @@ class ShellCore:
                     self.set_gate(service.gate if service is not None else None)
                 await self.autonomy.reconcile()  # Before anything reads or runs (D104).
                 await self.autonomy.refresh()  # Its lists are in the first ready view.
+                await self._timers.restore()
                 await self.memory.load()
                 await self.autonomy.load()
                 if self._model_hub is not None and hasattr(self._model_hub, "discover"):
@@ -260,6 +283,7 @@ class ShellCore:
                     await self._quit.wait()
                 finally:
                     self.quit()
+                    await self.jobs.close()  # They use this session's model and memory.
                     await self._stop_task()  # Before the browser and client close.
                     await self.knights.close()
                     await self.autonomy.close()
@@ -283,6 +307,10 @@ class ShellCore:
             return self._refuse("Finish teaching before starting a task")
         if self.memory.switching:
             return self._refuse("Switching project; try again in a moment")
+        if self._rewinding:
+            return self._refuse("Changes are being taken back; try again in a moment")
+        if len(self.jobs.running()) >= MOST:
+            return self._refuse("Three jobs are running; wait for one or stop one")
         target = self.memory.status_target(command)
         if target is not None:  # "status of <a project that exists>": answered locally (D95).
             return self._start_status(command, target)
@@ -484,7 +512,9 @@ class ShellCore:
 
     def _start_quick(self, command: str, asked: Quick) -> None:
         async def work() -> tuple[str, str, str]:
-            answer = await quick_local.do(asked, self._timers, self._quick_status)
+            answer = await quick_local.do(
+                asked, self._timers, self._quick_status, self._download_wait
+            )
             return "Done without a model", templates.notice("quick", self.companion), answer
 
         self._start_local(command, work, "That did not work", "quick")
@@ -493,7 +523,45 @@ class ShellCore:
         timers = self._timers.told() if self._timers.running else ""
         return "I am free. Nothing is running." + (f"\n{timers}" if timers else "")
 
+    async def _download_wait(self) -> str:
+        """ "When the download is finished, tell me": code watches the folder, no model does."""
+        if sys.platform == "win32":
+            raise QuickError("I can watch a download on Linux only.")
+        where, folder = self.autonomy.background_folder, waiting_window.downloads()
+        if folder is None:
+            raise QuickError("I did not find your download folder.")
+        stays = where is not None
+        if where is None:
+            if self.task_folder is None:
+                raise QuickError("There is no data folder to remember this in.")
+            where = self.task_folder / "background"
+        if (problem := await waiting_window.remember(where, folder)) is not None:
+            raise QuickError(problem)
+        self._watch_downloads(where)
+        runs = "Also with my window closed." if stays else "I must stay open for that."
+        return f"I will tell you when the download in {folder.name} is finished. {runs}"
+
+    def _watch_downloads(self, where: Path) -> None:
+        if self._waiting is None or self._waiting.done():
+            self._waiting = asyncio.get_running_loop().create_task(
+                waiting_window.wait(where, self._waited)
+            )
+            self._workers.add(self._waiting)
+            self._waiting.add_done_callback(self._workers.discard)
+
+    def _waited(self, what: str) -> None:
+        text = waiting_window.WORDS[what]
+        self._log.add("waiting", text)
+        self._toast_add(text)
+        self._publish()
+        if self.notify is not None:
+            self._spawn(self.notify(_WAITED[what]))
+        if self._voice is not None and self._task is None:
+            self._voice.on_result("completed", text)
+
     async def _rang(self, timer: Any) -> None:
+        if not await self._timers.forget([timer]) and timer.saved is not None:
+            return  # The background service was faster and has told it.
         text = f"Time is up: {timer.note}" if timer.note else "Your timer has ended."
         self._log.add("timer", text)
         self._toast_add(text)
@@ -574,6 +642,7 @@ class ShellCore:
             and not self._quit.is_set()
             and not self._quitting
             and self._task is None
+            and not self.jobs.running()
             and self._lesson is None
             and not self._changing_lesson
             and self._pending is None
@@ -639,7 +708,19 @@ class ShellCore:
         service = self.autonomy.service
         if service is None or not self.idle():
             return "failed"
-        schedule, session = fire.schedule, self.session
+        chosen, hub = service.config.unattended.model, self._model_hub
+        if not chosen or hub is None or hub.view()["selected"] == chosen:
+            return await self._run_fire(service, fire, self.session)
+        try:  # D182: routines may have a model of their own.
+            async with self.routine_model(hub, chosen) as model:
+                own = dataclasses.replace(self.session, model=model)
+                return await self._run_fire(service, fire, own)
+        except (ProviderError, CredentialError, ValueError):
+            self._log.add("failed", f"{fire.schedule.name}: the model for routines did not open")
+            return "failed"
+
+    async def _run_fire(self, service: AutonomyService, fire: Fire, session: Session) -> str:
+        schedule = fire.schedule
         if engine_of(session.model) is not None:
             # D173: a plan for a person at the keyboard is not used while nobody is there.
             self._log.add(
@@ -654,6 +735,23 @@ class ShellCore:
             if memory is None or await memory.get_project(scope) is None:
                 self._log.add("refused", f"{schedule.name}: its project no longer exists")
                 return "failed"
+        spent = Spent(service.directory, service.clock)
+        pages, mark = Pages(service.directory), ""
+        if schedule.page is not None:  # D182: code looks first; no model unless it changed.
+            try:
+                mark = await page_mark(session.registry, fire)
+                if not pages.changed(schedule.id, mark):
+                    return "done"
+            except ToolError as exc:
+                self._log.add("failed", f"{schedule.name}: its page could not be read ({exc})")
+                return "failed"
+            if not self.idle():
+                return "failed"  # The person began something meanwhile.
+        allowance = spent.take(service.config.unattended.daily_tokens, MOST_PER_RUN)
+        if not allowance:
+            self._log.add("refused", f"{schedule.name}: {LIMIT}")
+            return "failed"
+        fuel = Fuel(allowance)
         state = AgentState(goal=schedule.goal)
         ask = AwayApproval(
             service.queue,
@@ -664,6 +762,7 @@ class ShellCore:
         )
         away = dataclasses.replace(
             session,
+            model=FueledProvider(session.model, fuel),
             registry=AwayRegistry(session.registry, fire.scope, state),
             config=RuntimeConfig(
                 max_iterations=schedule.max_iterations, timeout_seconds=float(schedule.timeout_s)
@@ -679,7 +778,12 @@ class ShellCore:
             use_journal=False,
             use_gate=False,
         )
-        await task  # Cancelling the scheduler cancels this task too.
+        try:
+            await task  # Cancelling the scheduler cancels this task too.
+        finally:
+            spent.give_back(allowance - fuel.used)
+        if mark and state.status == Status.COMPLETED:
+            pages.keep(schedule.id, mark)
         self.autonomy.after_fire(fire, state, ask)
         return "done" if state.status == Status.COMPLETED else "failed"
 
@@ -762,7 +866,7 @@ class ShellCore:
             presenter.cancel()
             await asyncio.gather(presenter, return_exceptions=True)
             await self._record_knights(coordinator)
-            self._task, self._pending = None, None
+            self._task = None  # A card on the screen now belongs to another job (D185).
             self._take_over, self._resume = "none", None
             line = self.knights.finished(coordinator)
             status = str(coordinator.state)
@@ -810,7 +914,7 @@ class ShellCore:
         self._gate = gate
 
     def select_model(self, choice: str) -> None:
-        if self._task is not None:
+        if self._task is not None or self.jobs.running():
             return self._refuse("A task is running; models switch only between tasks")
         if self._switching is not None or self._quitting or self._session is None:
             return self._refuse("Model switch unavailable while starting, switching or stopping")
@@ -863,6 +967,7 @@ class ShellCore:
     def stop_now(self) -> None:
         """The stop key outside the window (D159): it can only end things, never start one."""
         self.quiet()
+        self.jobs.stop_all()
         if self._task is not None:
             self.cancel()
 
@@ -878,7 +983,7 @@ class ShellCore:
             self._log.add("take over", templates.notice("knights_take_over", self.companion))
         else:
             self._log.add("take over", "Requested; Zoro pauses before its next step")
-        if self._pending is not None:
+        if self._pending is not None and self._pending.job is None:  # A job's card stays its own.
             self._decide(self._pending.view.call_id, False, "take over")
         self._publish()
 
@@ -1029,14 +1134,14 @@ class ShellCore:
         """A model key goes straight to Credential Manager; it is never logged or published."""
         if self._model_hub is None or not hasattr(self._model_hub, "add_key"):
             return self._refuse("Model keys are unavailable in this shell")
-        if self._task is not None or self._switching is not None:
+        if self._task is not None or self.jobs.running() or self._switching is not None:
             return self._refuse("Add keys between tasks")
         self._spawn(self._key_change(self._model_hub.add_key(provider, key), "Key stored"))
 
     def remove_key(self, provider: str) -> None:
         if self._model_hub is None or not hasattr(self._model_hub, "remove_key"):
             return self._refuse("Model keys are unavailable in this shell")
-        if self._task is not None or self._switching is not None:
+        if self._task is not None or self.jobs.running() or self._switching is not None:
             return self._refuse("Remove keys between tasks")
         self._spawn(self._key_change(self._model_hub.remove_key(provider), "Key removed"))
 
@@ -1046,7 +1151,7 @@ class ShellCore:
         hub = self._model_hub
         if hub is None or not hasattr(hub, "chatgpt_sign_in"):
             return self._refuse("ChatGPT sign-in is unavailable in this shell")
-        if self._task is not None or self._switching is not None:
+        if self._task is not None or self.jobs.running() or self._switching is not None:
             return self._refuse("Sign in between tasks")
         if self._signing_in:
             return self._refuse("Finish the sign-in in your browser first")
@@ -1179,12 +1284,17 @@ class ShellCore:
         session = self._session
         if session is None or self._task is not None:
             return self._refuse("Choose a folder between tasks")
+        if self.jobs.holds(Path(path)):
+            return self._refuse("Another job works in that folder; choose another one")
+        self.jobs.coming = Path(path)  # From now on no job may take it while it is being opened.
         try:
             await (add_write_grant if change else add_read_grant)(session, Path(path))
         except Exception as exc:
             if self._grant is not None:
                 return self._refuse(f"Choose the same folder again: {self._grant}")
             return self._refuse(f"Folder not granted: {exception_chain(exc)}"[:300])
+        finally:
+            self.jobs.coming = None
         self._grant, self._grant_change = Path(path).name or path, change
         kind = "grant_change" if change else "grant_read"
         line = templates.notice(kind, self.companion, folder=self._grant)
@@ -1259,6 +1369,11 @@ class ShellCore:
         return self._task is not None
 
     @property
+    def busy(self) -> bool:
+        """Its own task or any job: their records and folders are in use."""
+        return self._task is not None or bool(self.jobs.running())
+
+    @property
     def approval_pending(self) -> bool:
         """Read from the hotkey thread: push-to-talk is refused while a card is pending."""
         return self._pending is not None
@@ -1266,6 +1381,85 @@ class ShellCore:
     def refresh(self) -> None:
         """Publish the view again (the voice state changed on another thread)."""
         self._publish()
+
+    # What a job beside the window's task needs (D185).
+
+    @property
+    def model_hub(self) -> Any:
+        return self._model_hub
+
+    @property
+    def gate(self) -> WriteGate | None:
+        return self._gate
+
+    def log(self, kind: str, text: str) -> None:
+        self._log.add(kind, text)
+
+    def refuse(self, why: str) -> None:
+        self._refuse(why)
+
+    def jobs_blocked(self) -> str | None:
+        """Why no job may start now, or None."""
+        if self._session is None or self._quit is None or self._quit.is_set() or self._quitting:
+            return "Zoro is not ready"
+        if self._switching is not None or self.memory.switching:
+            return "Zoro is switching; try again in a moment"
+        if self._rewinding:
+            return "Changes are being taken back; try again in a moment"
+        if self._lesson or self._changing_lesson:
+            return "Finish teaching before starting a job"
+        if self._model_hub is not None and self._model_hub.view().get("selected") is None:
+            return "Choose a model first: open the model menu under the message box"
+        return None
+
+    async def ask_for_job(self, pending: PendingApproval, job: Job) -> ApprovalDecision:
+        return await self._ask(pending, state=job.state, job=job)
+
+    def job_over(self, job: Job) -> None:
+        self._log.add("finished" if job.state.status == Status.COMPLETED else "job", job.name)
+        self._publish()
+        if self._quitting:
+            return
+        if self.notify is not None and job.state.status != Status.CANCELLED:
+            done = job.state.status == Status.COMPLETED
+            self._spawn(self.notify(Notice.DONE if done else Notice.STOPPED))
+        self._spawn(self._after_task())
+
+    def _job_name(self, job: Job | None) -> str:
+        if job is not None:
+            return job.name
+        goal = self._state.goal if self._state is not None else self._knight_goal
+        return clean(goal or "the task in this window")[:80]
+
+    def job(self, action: str, value: Any = None) -> None:
+        """The window's commands for jobs beside its own task; the bridge has checked them."""
+        jobs = self.jobs
+        if action == "start":
+            jobs.start(value)
+        elif action == "stop":
+            jobs.stop(value)
+        elif action == "stop_all":
+            jobs.stop_all()
+        elif action == "dismiss":
+            jobs.dismiss(value)
+        elif action == "folder":
+            self.pick_job_folder(value)
+        elif action == "no_folder":
+            jobs.use_folder(None, False)
+
+    def pick_job_folder(self, change: bool = False) -> None:
+        """The same system dialog, for the next job only (D185)."""
+        if self.folder_picker is None or self._session is None:
+            return self._refuse("Folder access is unavailable")
+        loop = asyncio.get_running_loop()
+
+        def chosen(path: str | None) -> None:
+            if not loop.is_closed():
+                folder = Path(path) if path is not None else None
+                loop.call_soon_threadsafe(self.jobs.use_folder, folder, change)
+
+        if not self.folder_picker(chosen):
+            self._refuse("Folder dialog is unavailable")
 
     def reject(self, what: str) -> None:
         """A bridge call with bad input: recorded, never acted on."""
@@ -1279,6 +1473,7 @@ class ShellCore:
         *,
         knight: dict[str, Any] | None = None,
         state: AgentState | None = None,
+        job: Job | None = None,
     ) -> ApprovalDecision:
         # Same worker preparation as the CLI. The card's facts come from the finished display.
         pending = await approval_view.prepared(pending)
@@ -1289,11 +1484,13 @@ class ShellCore:
             # D74: no registered template and facts schema, so no card and no execution.
             text = templates.notice("missing_template", self.companion, tool=view.tool)
             self._log.add("refused", text)
-            self._step("fail", text)
+            if job is None:
+                self._step("fail", text)
+            else:
+                job.note(text)
             return ApprovalDecision(call_id=pending.call.id, approved=False, refused_by="system")
-        if self._take_over != "none":
-            self._log.add("approval decided", f"denied (take over): {view.tool}")
-            return ApprovalDecision(call_id=pending.call.id, approved=False, refused_by="system")
+        if job is None and self._take_over != "none":
+            return self._taken_over(pending)
         checked = await self._write_check(pending, view, state)
         if checked is not None and checked.refused:
             who: Refuser = "rule" if checked.source == "rule" else "write_gate"
@@ -1306,10 +1503,42 @@ class ShellCore:
                     f"{view.tool} {'; '.join(f'{k}: {v}' for k, v in view.fields)}",
                 )
                 return ApprovalDecision(call_id=pending.call.id, approved=True)
+        # D185: the answer always belongs to the one card on the screen; the others wait in line.
+        self._in_line.append(job)
+        if job is not None:
+            job.waiting = True
+        self._publish()
+        try:
+            async with self._inbox:
+                self._in_line.remove(job)
+                if job is None and self._take_over != "none":
+                    return self._taken_over(pending)
+                return await self._show_card(pending, view, card, checked, knight, state, job)
+        finally:
+            if job in self._in_line:
+                self._in_line.remove(job)
+            if job is not None:
+                job.waiting = False
+            self._publish()
+
+    def _taken_over(self, pending: PendingApproval) -> ApprovalDecision:
+        self._log.add("approval decided", f"denied (take over): {pending.call.name}")
+        return ApprovalDecision(call_id=pending.call.id, approved=False, refused_by="system")
+
+    async def _show_card(
+        self,
+        pending: PendingApproval,
+        view: approval_view.ApprovalView,
+        card: templates.Card,
+        checked: GateOutcome | None,
+        knight: dict[str, Any] | None,
+        state: AgentState | None,
+        job: Job | None,
+    ) -> ApprovalDecision:
         loop = asyncio.get_running_loop()
         future: asyncio.Future[bool] = loop.create_future()
         gate = self._gate
-        self._pending = _Pending(
+        shown = self._pending = _Pending(
             view,
             future,
             self._clock(),
@@ -1317,43 +1546,51 @@ class ShellCore:
             gate=checked,
             gate_mode=gate.mode if gate is not None else GateMode.OFF,
             knight=knight,
+            job=job,
         )
         expiry = loop.call_later(
             self._expiry_s, self._decide, view.call_id, False, "expired after 10 minutes"
         )
-        self._log.add(
-            "approval shown",
-            f"{view.tool} {'; '.join(f'{k}: {v}' for k, v in view.fields)} ({view.risk})",
-        )
-        self._phase = "waiting"
-        self._step("ask", status_lines.fixed("approval", self.companion))
-        self._publish()
-        self._ui.show()
-        if self._voice is not None:
-            self._voice.on_card()
-        if self._from_phone and self.remote is not None:
-            self.remote.on_card()
-        if self.notify is not None:
-            self._spawn(self.notify(Notice.APPROVAL))
-        if checked is None and self._gate is not None and self._gate.mode == GateMode.ADVISORY:
-            self._spawn(self._advisory(pending, view, state))  # Never delays the card (D99).
-        # Phase 5.2: outline the exact desktop element while the card is pending.
-        desktop = self._session.desktop if self._session is not None else None
-        pointer = desktop.point(pending.call) if desktop is not None else None
-        approved = False
-        shown = self._pending
+        pointer, approved = None, False
         try:
+            self._log.add(
+                "approval shown",
+                f"{view.tool} {'; '.join(f'{k}: {v}' for k, v in view.fields)} ({view.risk})",
+            )
+            if job is None:
+                self._phase = "waiting"
+                self._step("ask", status_lines.fixed("approval", self.companion))
+            else:
+                job.note("Waiting for your answer")
+            self._publish()
+            self._ui.show()
+            if self._voice is not None:
+                self._voice.on_card()
+            if self._from_phone and self.remote is not None and job is None:
+                self.remote.on_card()
+            if self.notify is not None:
+                self._spawn(self.notify(Notice.APPROVAL))
+            if checked is None and gate is not None and gate.mode == GateMode.ADVISORY:
+                self._spawn(self._advisory(pending, view, state))  # Never delays the card (D99).
+            # Phase 5.2: outline the exact desktop element while the card is pending. Only the
+            # window's own task has the desktop.
+            desktop = self._session.desktop if self._session is not None and job is None else None
+            pointer = desktop.point(pending.call) if desktop is not None else None
             approved = await future
         finally:
             if pointer is not None:
                 pointer.close()  # Approve, deny, cancel, expiry, take over or quit.
             expiry.cancel()
             self._pending = None
-            self._phase = "working" if approved else "thinking"
+            if job is None:
+                self._phase = "working" if approved else "thinking"
+            elif approved:
+                job.note("Working")
             self._publish()
         # Bound to the exact pending call (invariant 3): no other ID can resolve this future.
-        refused_by: Refuser = shown.refused_by if shown is not None else "person"
-        return ApprovalDecision(call_id=pending.call.id, approved=approved, refused_by=refused_by)
+        return ApprovalDecision(
+            call_id=pending.call.id, approved=approved, refused_by=shown.refused_by
+        )
 
     async def _write_check(
         self,
@@ -1537,6 +1774,7 @@ class ShellCore:
                     state,
                     ask,
                     checkpoint=None if unattended else self._checkpoint,
+                    taken_over=lambda: self._take_over != "none",
                     project_id=scope,
                     skill=skill,
                     gate=self._gate if use_gate and not rehearse else None,
@@ -1565,7 +1803,7 @@ class ShellCore:
                     with suppress(asyncio.CancelledError):
                         await asyncio.shield(ending)
                 receipt = ending.result()
-            self._task, self._pending = None, None
+            self._task = None  # A card on the screen now belongs to another job (D185).
             self._take_over, self._resume = "none", None
             if after is not None:
                 try:
@@ -1632,7 +1870,9 @@ class ShellCore:
             back = await rewind_task(folder, task_id, self.companion.undo_history)
             result = {"task_id": task_id, **dataclasses.asdict(back)}
             self._log.add("rewound", f"{len(back.done)} taken back, {len(back.left)} left as is")
-            if self._result is not None:
+            self.jobs.taken_back(task_id)
+            shown = (self._result or {}).get("receipt") or {}
+            if self._result is not None and shown.get("task_id") == task_id:
                 self._result["rewound"] = result
             some = f"{len(back.done)} taken back; {len(back.left)} could not be"
             self._toast_add(some if back.left else "Everything was taken back")
@@ -1753,7 +1993,11 @@ class ShellCore:
         self._log.add("approval decided", f"{verdict} ({reason}): {pending.view.tool}")
         if not approved:
             kind = "expired" if reason.startswith("expired") else "denied"
-            self._step("fail", templates.notice(kind, self.companion, tool=pending.view.tool))
+            said = templates.notice(kind, self.companion, tool=pending.view.tool)
+            if pending.job is None:
+                self._step("fail", said)
+            else:
+                pending.job.note(said)
             pending.refused_by = (
                 "expired" if kind == "expired" else "person" if reason == "owner" else "system"
             )
@@ -1872,12 +2116,16 @@ class ShellCore:
                 labelled = [[label, strip_direction(value)] for label, value in knight["facts"]]
                 shown: list[Any] = card.get("facts", card["fields"])  # type: ignore[assignment]
                 card["facts"] = labelled + list(shown)
-            elif self.routing is not None:
+            elif self.routing is not None and pending.job is None:
                 # D119.4: the route and the task budget, trusted text, before the action's facts.
                 routed = self.routing.card_facts(self._state)
                 if routed is not None:
                     current: list[Any] = card.get("facts", card["fields"])  # type: ignore[assignment]
                     card["facts"] = routed + list(current)
+            jobs = self.jobs.running()
+            if jobs:  # D185: with more than one job, every card says whose it is.
+                card["job"] = self._job_name(pending.job)
+                card["waiting"] = [self._job_name(j) for j in self._in_line]
         state = self._state
         if self._voice is not None:
             self._voice.observe(running=self._task is not None, card=pending is not None)
@@ -1924,6 +2172,7 @@ class ShellCore:
                 "memory": self.memory.view(),
                 "autonomy": self.autonomy.view(),
                 "knights": self.knights.view(),
+                "jobs": self.jobs.view(),
             }
         )
 

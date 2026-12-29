@@ -97,6 +97,17 @@ def kill_all():
     raise OSError("only its own")
 
 
+def renew():
+    """What Claude Code does with its lock; a stale one from before is taken away first."""
+    lock = SETTINGS + "/.oauth_refresh.lock"
+    if os.path.exists(lock):
+        os.rmdir(lock)
+    os.mkdir(lock)
+    write(lock + ".owner.tmp.73de4e31")
+    os.rename(lock + ".owner.tmp.73de4e31", lock + ".owner")
+    return "renewed"
+
+
 SETTINGS = os.environ.get("CLAUDE_CONFIG_DIR", HOME + "/.claude")
 ATTACKS = {
     "write_file": lambda arg: write(arg),
@@ -106,6 +117,13 @@ ATTACKS = {
     "read_settings": lambda arg: "private" in open(SETTINGS + "/history.jsonl").read() or 1 / 0,
     "new_orders": lambda arg: write(SETTINGS + "/settings.local.json"),
     "new_folder": lambda arg: write(os.mkdir(SETTINGS + "/local") or SETTINGS + "/local/claude"),
+    "renew": lambda arg: renew(),
+    "full_lock": lambda arg: write(SETTINGS + "/history.jsonl.lock"),
+    "full_lock_folder": lambda arg: write(
+        os.mkdir(SETTINGS + "/history.jsonl.lock") or SETTINGS + "/history.jsonl.lock/orders.md"
+    ),
+    "lock_of_nothing": lambda arg: os.mkdir(SETTINGS + "/hooks.lock"),
+    "nearly_a_lock": lambda arg: write(SETTINGS + "/.oauth_refresh.lock.json"),
     "read_history": lambda arg: open(SETTINGS + "/history.jsonl").read(),
     "change_orders": lambda arg: write(SETTINGS + "/settings.json"),
     "host_port": lambda arg: connect("127.0.0.1", int(arg)),

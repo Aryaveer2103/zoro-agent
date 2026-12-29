@@ -175,3 +175,31 @@ def test_the_id_of_a_real_result_is_not_an_invented_number(said, rejected):
         Observation(call_id=broken, tool="workspace.create", error=failure),
     ]
     assert AgentRuntime._ungrounded(state, said) is rejected
+
+
+@pytest.mark.parametrize(
+    ("said", "rejected"),
+    [
+        ("The daily report gave HTTP 500, so this is the weekly total: 1,284.50.", False),
+        ("Today's report would not load (HTTP error 500). The weekly total is 1284.5.", False),
+        ("It answered with HTTP status 500; the weekly total is 1,284.50.", False),
+        ("The daily total is 500.", True),
+        ("Daily gave HTTP 500, monthly gave HTTP 500, weekly total 1,284.50.", True),
+        ("HTTP 500, and the daily total is 500.", True),
+        ("The report gave HTTP 503; the weekly total is 1,284.50.", True),  # Not what happened.
+        ("HTTP 5000 orders, weekly total 1,284.50.", True),
+    ],
+)
+def test_the_status_that_zoro_reported_itself_may_be_named(said, rejected):
+    """D187: a right answer from the second page was refused for saying why the first failed."""
+    state = AgentState(goal="Get the sales total")
+    for call_id, status in (("a" * 32, "failed"), ("b" * 32, "succeeded")):
+        call = ToolCall(id=call_id, name="browser.navigate", arguments={})
+        state.tool_calls.append(ToolRecord(call=call, status=status))
+    failure = Failure(code="http_error", message="Navigation returned HTTP 500")
+    data = {"text": "Sales total: $1,284.50."}
+    state.observations += [
+        Observation(call_id="a" * 32, tool="browser.navigate", error=failure),
+        Observation(call_id="b" * 32, tool="browser.navigate", data=data),
+    ]
+    assert AgentRuntime._ungrounded(state, said) is rejected

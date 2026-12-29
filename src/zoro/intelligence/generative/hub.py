@@ -18,6 +18,7 @@ from zoro.intelligence.generative.credentials import CredentialError, Credential
 from zoro.intelligence.generative.registry import PROVIDERS, ModelChoice, discover_models
 from zoro.intelligence.generative.verified import VerifiedModels
 from zoro.intelligence.generative.verified import verified_path as default_verified_path
+from zoro.intelligence.generative.writing import FIRST_STEP
 from zoro.platform import PlatformUnavailable
 
 if TYPE_CHECKING:
@@ -348,7 +349,13 @@ class ModelHub:
                         "provider_unavailable",
                         "Model key was removed or changed; select the model again",
                     )
-            result = await active.generate(request)
+            early = FIRST_STEP.get()
+            clean = (lambda data: early(self._clean(data))) if early is not None else None
+            token = FIRST_STEP.set(clean)
+            try:
+                result = await active.generate(request)
+            finally:
+                FIRST_STEP.reset(token)
         except ProviderError as exc:
             failure, limit = (exc.code, self.scrub(str(exc)), exc.detail), exc.limit
         except Exception:

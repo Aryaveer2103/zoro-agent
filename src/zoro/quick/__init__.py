@@ -16,7 +16,17 @@ from typing import Any
 LONGEST = 200
 MAX_TIMER_S = 24 * 3600
 LOCAL = frozenset(
-    {"timer", "timers", "timer_cancel", "volume", "media", "clock", "battery", "status"}
+    {
+        "timer",
+        "timers",
+        "timer_cancel",
+        "download",
+        "volume",
+        "media",
+        "clock",
+        "battery",
+        "status",
+    }
 )
 
 SITES = {
@@ -124,6 +134,7 @@ def _order(text: str, low: str, apps: dict[str, str]) -> Quick | None:
         _open(text, low, apps)
         or _files(text, low)
         or _timer(text, low)
+        or _download(low)
         or _sound(low)
         or _media(low)
         or _focus(low, apps)
@@ -165,6 +176,19 @@ def _files(text: str, low: str) -> Quick | None:
     )
     if named and not re.fullmatch(r"it|me|us|them|this|that|him|her|out|one|some", named[1], re.I):
         return Quick("find", _unquoted(named.group(1)))
+    return None
+
+
+_LOADED = (
+    r"(?:when|once|as soon as|after) (?:the|my|this) downloads? (?:is|are|has|have) "
+    r"(?:finished|done|complete|completed|ready|over)"
+)
+_TELL = r"(?:tell|notify|ping|alert) me|let me know|give me a (?:shout|ping)"
+
+
+def _download(low: str) -> Quick | None:
+    if re.fullmatch(rf"{_LOADED},? (?:{_TELL})|(?:{_TELL}) {_LOADED}", low):
+        return Quick("download")
     return None
 
 

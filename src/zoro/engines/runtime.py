@@ -169,6 +169,14 @@ class EngineRuntime(AgentRuntime):
                     if not self._started_again and work.final is None:
                         return item
                 again = work.event(item)
+                if work.accepted is not None:
+                    decision, work.accepted = work.accepted, None
+                    doubt = await self._doubt(state) if work.final is None else None
+                    if doubt is None:
+                        self._complete(state, decision)
+                        continue
+                    state.finish_attempts -= 1
+                    again = doubt["message"]
                 if again is not None:  # The answer was not accepted: say why, once.
                     await running.send(again)
                     reading = asyncio.create_task(_read(running, queue))
@@ -274,6 +282,7 @@ class _Work:
         self.message = ""
         self.began = perf_counter()
         self.text = ""  # Of the running message.
+        self.accepted: Finish | None = None  # An answer with nothing against it in the record.
         self.batch: str | None = None
         self.batch_calls: list[ToolCall] = []
         self.batch_targets: dict[str, object] = {}
@@ -358,7 +367,7 @@ class _Work:
             return None
         problem = runtime._finish_problem(state, decision)
         if problem is None:
-            runtime._complete(state, decision)
+            self.accepted = decision
             return None
         if state.finish_attempts >= 2 or self.final is not None:
             runtime._fail(state, problem["code"], problem["message"])

@@ -6,6 +6,7 @@ kept, and nothing in that folder is ever opened."""
 
 import json
 import os
+import re
 from pathlib import Path
 
 from zoro.platform import local_data
@@ -28,12 +29,15 @@ def _load() -> dict[str, list[str]]:
     return told if isinstance(told, dict) else {"": ["?"]}
 
 
-def left(folder: Path) -> tuple[str, ...]:
-    """The names that are still there."""
+def left(folder: Path, own: re.Pattern[str] | None = None) -> tuple[str, ...]:
+    """The names that are still there. `own`: names that turned out to be the program's locks."""
     known = _load()
     if "" in known:
         return ("something that Zoro could not read about",)
-    return tuple(n for n in known.get(str(folder), []) if os.path.lexists(folder / str(n)))
+    names = [str(n) for n in known.get(str(folder), [])]
+    if own is not None:
+        names = [n for n in names if not own.fullmatch(n)]
+    return tuple(n for n in names if os.path.lexists(folder / n))
 
 
 def remember(folder: Path, names: list[str]) -> None:

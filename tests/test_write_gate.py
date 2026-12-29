@@ -23,6 +23,8 @@ from zoro.autonomy.gate import (
     site_of,
 )
 from zoro.contracts import Usage
+from zoro.engines.base import EngineModel
+from zoro.engines.claude_code import ClaudeCode
 from zoro.evals.scripted import Click, Go, ScriptedAgent
 from zoro.intelligence.generative.base import Generation, GenerationRequest
 from zoro.policy.approvals import ApprovalDecision
@@ -188,6 +190,16 @@ async def test_a_failing_slow_or_missing_check_fails_closed_when_enforcing_only(
         assert not shown.refused and shown.state == "unavailable"
         if alignment is not None:
             assert len(alignment.requests) == 2  # one call each, never a retry
+
+
+async def test_a_subscription_alone_cannot_check_and_the_card_says_what_would_help():
+    """D190: the card said "The check could not be completed (ProviderError)"."""
+    model = EngineModel(ClaudeCode(), "claude-sonnet-5-6")
+    for mode in (GateMode.ADVISORY, GateMode.ENFORCING):
+        gate = make_gate(mode, ModelAlignmentProvider(lambda model=model: model))
+        outcome = await gate.review("t", GOAL, click(), site=None)
+        assert outcome.state == "unavailable" and outcome.refused is (mode is GateMode.ENFORCING)
+        assert outcome.reason == gate_module.NEEDS_A_MODEL
 
 
 async def test_the_gate_error_text_never_leaks_exception_detail():

@@ -177,6 +177,12 @@ class Scheduler:
 
     async def next_wake(self) -> float | None:
         """Seconds until the nearest time slot of any enabled schedule, within one hour."""
+        soonest = await self.next_slot()
+        if soonest is None:
+            return None
+        return min(MAX_WAIT_S, max(MIN_WAIT_S, (soonest - self._clock()).total_seconds()))
+
+    async def next_slot(self) -> datetime | None:
         if not self._enabled():
             return None
         doc = await self._store.load()
@@ -189,9 +195,7 @@ class Scheduler:
             slot = next_slot(schedule, max(until, now - timedelta(seconds=1)), self._tz)
             if slot is not None and (soonest is None or slot < soonest):
                 soonest = slot
-        if soonest is None:
-            return None
-        return min(MAX_WAIT_S, max(MIN_WAIT_S, (soonest - now).total_seconds()))
+        return soonest
 
     async def run(self) -> None:
         """Tick, then wait for the next slot or a nudge. Awaits an event with a timeout, never

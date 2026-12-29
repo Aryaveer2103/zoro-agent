@@ -17,7 +17,7 @@ from zoro.background.waiting import Service
 
 class World:
     def __init__(self, tmp_path):
-        self.now, self.online = time.time(), True
+        self.now, self.online, self.window = time.time(), True, False
         self.told, self.jobs = [], 0
         self.where, self.folder = tmp_path / "bg", tmp_path / "Downloads"
         self.folder.mkdir()
@@ -30,6 +30,7 @@ class World:
             start_job=self.job,
             clock=lambda: self.now,
             has_network=lambda: self.online,
+            busy=lambda: self.window,
         )
 
     def job(self):
@@ -115,7 +116,9 @@ def test_a_routine_starts_once_when_due_and_waits_for_the_network(world):
     assert world.service.step() == 30
     world.online = False
     assert world.later(200) == 30 and world.jobs == 0
-    world.online = True
+    world.online, world.window = True, True  # An open window runs its routines itself.
+    assert world.later(30) == 30 and world.jobs == 0
+    world.window = False
     world.later(30)
     world.later(1)
     assert world.jobs == 1  # The job itself plans the next time; meanwhile not again.

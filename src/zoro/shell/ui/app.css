@@ -556,3 +556,18 @@ h3.mmeta { margin: var(--s3) 0 var(--s1); font-weight: 600; }
   font-size: 12px;
   color: var(--text-2);
 }
+
+/* Jobs beside the window's own task (D185). */
+.jobs { display: grid; gap: var(--s2); margin-bottom: var(--s2); max-height: 40vh; overflow: auto; }
+.job-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.job { display: grid; grid-template-columns: 1fr auto; gap: var(--s1) var(--s4); align-items: center; padding: var(--s2) 0; border-top: 1px solid var(--line); }
+.job-text { min-width: 0; }
+.job-goal { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job-line { margin: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.job[data-state="waiting"] .job-line b { color: var(--accent-text); }
+.job[data-state="failed"] .job-line b, .job[data-state="timed_out"] .job-line b { color: var(--danger-text); }
+.job[data-state="completed"] .job-line b { color: var(--ok-text); }
+.job-actions, .job-foot { display: flex; gap: var(--s4); align-items: center; flex-wrap: wrap; font-size: var(--fs-sm); }
+.job-foot .help { margin: 0; flex: 1 1 auto; }
+.job-answer { grid-column: 1 / -1; }
+.job-chip { margin: 0 0 var(--s2); font-size: var(--fs-sm); overflow-wrap: anywhere; }

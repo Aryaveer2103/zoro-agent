@@ -42,7 +42,14 @@ def split(name: str, arguments: JsonObject) -> tuple[JsonObject, str | None]:
     return rest, said.strip()[:20000] if isinstance(said, str) and said.strip() else None
 
 
-def finish(said: str | None, data: JsonObject | None, evidence: Collection[str]) -> Finish | None:
+def finish(
+    said: str | None,
+    data: JsonObject | None,
+    evidence: Collection[str],
+    issued: Collection[str] = (),
+) -> Finish | None:
+    """`issued`: IDs that Zoro gave out in this task. One that the answer names is cited by it."""
     if said is None or data is None or data.get("status") == "partial":
         return None
-    return Finish(kind="finish", result=said, evidence_call_ids=list(evidence)[-8:])
+    named = [i for i in issued if i in said and i not in evidence]
+    return Finish(kind="finish", result=said, evidence_call_ids=[*named, *evidence][-8:])
