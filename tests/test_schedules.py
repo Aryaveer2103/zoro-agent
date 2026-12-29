@@ -162,7 +162,8 @@ async def test_the_store_saves_atomically_and_leaves_a_damaged_file_alone(tmp_pa
     doc.schedules.append(make())
     await store.save(doc)
     assert (await store.load()).schedules[0].name == "Check"
-    assert {p.name for p in tmp_path.iterdir()} == {".lock", "schedules.json"}  # No half file.
+    left = {p.name for p in tmp_path.iterdir()} - {".lock"}  # Windows locks without a file.
+    assert left == {"schedules.json"}  # No half file.
     (tmp_path / "schedules.json").write_text("{not json", encoding="utf-8")
     with pytest.raises(ScheduleDamaged):
         await store.load()

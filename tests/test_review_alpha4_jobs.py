@@ -104,6 +104,7 @@ async def test_the_window_and_a_job_never_get_one_folder_in_a_race(rig, tmp_path
     assert not (granted is not None and job == "shared")
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="bind mounts are Linux only")
 def test_a_bind_mount_of_a_part_of_a_folder_overlaps(tmp_path):
     (tmp_path / "work" / "sub").mkdir(parents=True)
     (tmp_path / "other").mkdir()

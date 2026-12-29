@@ -289,6 +289,7 @@ def test_steps_without_a_model_are_not_counted_as_model_calls():
     assert gauge.used == 0 and gauge.view(state)["calls"] == 1
 
 
+@LINUX
 async def test_rewind_puts_back_the_folder_a_program_worked_in(tmp_path):
     exchange, store = tmp_path / "exchange", tmp_path / "store"
     (exchange / "sub").mkdir(parents=True)
