@@ -8,6 +8,7 @@ rules: the decision still binds to the exact pending call ID, with arming and ex
 """
 
 import asyncio
+import base64
 import dataclasses
 import json
 import math
@@ -63,6 +64,7 @@ from zoro.quick.local import QuickError
 from zoro.routing.fast_path import fast_config
 from zoro.session import Session, run_goal, write_state
 from zoro.shell.autonomy_panel import AutonomyPanel
+from zoro.shell.early import EarlyStart
 from zoro.shell.events import EventLog, clean, strip_direction
 from zoro.shell.jobs import MOST, Job, JobsPanel
 from zoro.shell.knights_panel import KnightsPanel
@@ -163,6 +165,12 @@ class ShellCore:
         self._log = log
         self._ui = ui
         self._voice = voice
+        self._early = EarlyStart(
+            lambda: self._session,
+            lambda: self._task is None and self._pending is None,
+            log.add,
+            self._spawn,
+        )
         self._arming_s = arming_s
         self._expiry_s = expiry_s
         self._clock = clock
@@ -1380,6 +1388,8 @@ class ShellCore:
 
     def refresh(self) -> None:
         """Publish the view again (the voice state changed on another thread)."""
+        if self._voice is not None and not self._quitting:
+            self._early.heard(self._voice.view()["partial"])  # D197
         self._publish()
 
     # What a job beside the window's task needs (D185).
@@ -2092,6 +2102,8 @@ class ShellCore:
                 "consequence": view.consequence,
                 "arming_ms": round(self._arming_s * 1000),
             }
+            if view.picture is not None:
+                card["picture"] = base64.b64encode(view.picture).decode("ascii")
             if pending.gate_mode != GateMode.OFF:
                 card["gate"] = self._gate_view(pending)
             if pending.card is not None:

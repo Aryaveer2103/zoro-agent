@@ -91,6 +91,7 @@ class ApprovalDisplay:
     consequence: str
     details: tuple[str, ...] = ()  # D60: bounded full plan or unified diff, display only.
     preparation_id: str | None = None  # Live worker preparation, never resume authority.
+    picture: bytes | None = None  # D195: a small PNG that the person must see before saying yes.
 
     def __post_init__(self) -> None:
         if len(self.fields) > 4:
@@ -111,6 +112,10 @@ class ApprovalDisplay:
         sizes = [len(json.dumps(line, ensure_ascii=True).encode("ascii")) for line in self.details]
         if len(sizes) > MAX_DETAILS or any(size > 2048 for size in sizes) or sum(sizes) > 524288:
             raise ValueError("Approval details exceed rendered limits")
+        if self.picture is not None and (
+            not self.picture.startswith(b"\x89PNG\r\n") or len(self.picture) > 1_000_000
+        ):
+            raise ValueError("Approval picture is invalid")
         if self.preparation_id is not None and (
             len(self.preparation_id) != 32
             or any(c not in "0123456789abcdef" for c in self.preparation_id)
@@ -123,6 +128,7 @@ class PreparedCall:
     spec: ToolSpec
     execute: Callable[[], Awaitable[BaseModel]]
     approval_display: ApprovalDisplay | None = None
+    asks: bool = False  # Trusted code: this one call needs a yes although its kind does not (D195).
 
 
 @dataclass(frozen=True)

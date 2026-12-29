@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from zoro.intelligence.generative.credentials import CredentialStore
+from zoro.isolation.ending import end_box
 from zoro.mcp import sandbox
 from zoro.mcp.client import McpClient, Secrets, private_home
 from zoro.mcp.store import McpServer, McpStore, PinnedTool, StoreError, ToolRisk, pin
@@ -47,7 +48,7 @@ async def _run(argv: tuple[str, ...], home: Path, hosts: tuple[str, ...]) -> Non
         raise ToolError("mcp_install_failed", "Fetching the server took too long") from None
     finally:
         if process is not None and process.returncode is None:
-            process.kill()
+            end_box(process)
             await process.wait()
         await asyncio.to_thread(launch.close)
     if process.returncode != 0:

@@ -1,5 +1,92 @@
 # Architectural decisions
 
+## 2026-12-29: D201 What the review of alpha.5 found, and the rules that follow
+
+A fresh reviewer attacked D192 to D200. Twelve findings, all fixed, each with a test that failed first:
+
+- **Keys go where the focus is.** Keys for a window reach the control that has the focus there, whatever the card names. Now
+  that control must be the approved one, or the card must name the window itself. A password field in sight, a payment that
+  Enter or Space could press, or a control that could not be listed ends it. After a Tab nothing more is typed in a window
+  with a password field or a payment.
+- **Role, name and place are not enough.** Lists reuse their rows, and a switch may have been switched meanwhile. The card now
+  names the row ("Delete" beside "Spam 1") and says from which state to which; both are compared again before the action.
+- **A picture part** is refused when anything of another app overlaps any of it, before and after it is taken.
+- **What the card shows of a picture** is compared again whole, not only the few points around the click.
+- **A long scroll** is many short jobs, so that a stop, a locked screen or your own mouse ends it.
+- **A list of steps** that did nothing is a failure, not a change; "may or may not have been done" is said where it is so.
+- **"Show me how"** is understood in more wordings, and refuses every change, not only those on the desktop.
+- **`zoro serve`**: text that is no text, control characters in a receipt, a call whose program has left, a program that never
+  reads, calls after the end, and coming and going to be asked for ever.
+- **Password apps and password windows** are known in more spellings. The doctor asks no app for frames.
+
+Found in the scored runs, after they were right 45 times of 45: the fix for rows gave the card of a single step a fifth field,
+and a card may have four. So one press on a button that exists twice always failed, and the model went another way. The row now
+stands beside the role; quotes in a name are marked, so that a name cannot pretend to be in another row.
+
+Found while testing: a Bubblewrap launcher that is killed during its first milliseconds leaves the sandbox's first process
+behind, waiting for ever, before any program runs in it (45 of 600 starts). `isolation/ending.py` ends that process as well
+(0 of 1,800). It is used for agents and for MCP servers.
+
+## 2026-12-29: D200 `zoro serve`: another agent may use the file tools, and only Zoro's terminal can say yes
+
+Off unless the person starts it, in a terminal of their own; without one it refuses, so that a program cannot start it and
+answer itself. A Unix socket in a private folder (0700, 0600, and the kernel names the user at the other end), no network
+port. One folder, never the home folder or more. One program at a time. Only `workspace.*` is offered. Before the first call
+the person is asked once to let the program in; until then it sees tool names and nothing of the folder. Every change takes
+the same way as in any task (prepared, policy, card, journal, receipt). The protocol has no message that answers a card. A
+line typed before a card was there, or within one second, is no answer. After two times "no" the program can only read. When it
+leaves, an open question is withdrawn. The receipt names `zoro rewind`. An agent that can run any command as the same user can
+change the files without Zoro; this guards what goes through Zoro, and the guide says so. Not built: a switch in the window.
+
+## 2026-12-29: D199 `zoro doctor` looks and offers, and changes only after a typed yes
+
+Five areas. A check that breaks is itself a finding, never an "OK". Fixes that need an administrator are printed and never
+run. Measured in a private desktop with a real Chromium: its controls are visible only with both the system's accessibility
+switch and `--force-renderer-accessibility`; one alone is not enough. So the doctor names both. No model is asked.
+
+## 2026-12-29: D198 `zoro demo` is the real thing with a fixed plan
+
+A small fixed program stands where the model would. The tools, the card, the receipt and Rewind are the ones of every task, in
+a temporary folder. It ends with a comparison of all bytes before and after.
+
+## 2026-12-29: D197 Voice starts early: get ready, never do
+
+While the person speaks, words that two readings in a row agree on may start two things only: Zoro's own empty browser, and
+the connection to the accessibility bus. No tool runs, no address is opened, no model is asked. Running the first step from
+half a sentence was left out: "open the bank site ... no, do not" shows why. A browser that nobody needed closes after 30 s.
+The page is there 0.03 s after the sentence instead of 0.46 s (`scripts/measure_early_start.py`, median of 10).
+
+## 2026-12-29: D196 "Show me how to ..." marks and never acts
+
+The words of the person decide, not the model. In such a task every acting desktop tool is refused, also with a wider
+permission. `desktop.show` draws a frame around the control on a layer that takes no click. The click stays with the person.
+
+## 2026-12-29: D195 Clicks in a picture, only where an app shows no controls (changes D142)
+
+D142 allowed pictures for reading only. Now `desktop.click_at` may click a point when the window describes no controls. The
+first picture of a session asks, and names the company or "this computer" that receives it. The model must zoom in first and
+say what is under the point and that it is sure; unsure, password and payment words are refused. The card shows the cut-out with
+the point marked, and "yes" works only after the picture was drawn. Directly before the click the same spot is compared, and
+a changed one is refused. The terminal cannot show a picture, so it refuses such a card.
+
+## 2026-12-29: D194 Work in the background, on Hyprland only
+
+An app can be opened on Zoro's own silent workspace. Controls are pressed through accessibility, keys go to that window only,
+and its picture is taken while hidden. Focus, pointer and workspace are compared before and after. What needs the real pointer
+(right-click, drag, clicks in a picture) is refused there with the reason. Sway has no way to do this. One desktop job at a time.
+
+## 2026-12-29: D193 Several desktop steps in one approval, and IDs that stay valid
+
+`desktop.steps`: up to 12 steps, all checked before the first is sent; the card lists every one; it stops at the first
+surprise and says which steps ran. The answer holds only what changed. Before, every ID was dead after any action. Now a
+control that is seen again as the same one keeps its ID; everything else is stale.
+
+## 2026-12-29: D192 Mouse, and when the desktop is not touched at all
+
+Right-click, double-click, drag and scroll, each with a card; the window, its focus and what lies under the point are checked
+again right before the input. Zoro refuses when the screen is locked, when a password or permission window is open, and in
+password managers. It pauses while the person moves the mouse or types in that window (30 s at most, then it gives up).
+
 ## 2026-12-29: D191 The person's own Claude Code beside Zoro is no alarm
 
 Claude Code locks its history for a moment whenever the person writes something in it. The lock appears in the settings

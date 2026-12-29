@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from zoro.desktop import win32
 from zoro.desktop.backend import DesktopError, RawNode, RawTree, RawWindow, RuntimeId
-from zoro.desktop.geometry import Monitor
+from zoro.desktop.geometry import Monitor, Rect
 from zoro.desktop.keys import Stroke
 
 if TYPE_CHECKING:
@@ -287,7 +287,9 @@ class UiaBackend:
         runtime_id = element.GetCachedPropertyValue(self._u.UIA_RuntimeIdPropertyId)
         return tuple(int(i) for i in runtime_id) if runtime_id else None
 
-    def hit(self, hwnd: int, runtime_id: RuntimeId, x: int, y: int) -> str | None:
+    def hit(
+        self, hwnd: int, runtime_id: RuntimeId, x: int, y: int, inside: bool = False
+    ) -> str | None:
         if self.element_at(x, y) != runtime_id:
             return None
         node = self.find(hwnd, runtime_id)
@@ -298,6 +300,29 @@ class UiaBackend:
 
     def keys(self, strokes: tuple[Stroke, ...]) -> None:
         win32.type_strokes(strokes)
+
+    # Not built for Windows yet (D192-D195). The tools for these do not exist there.
+
+    def mouse(self, hwnd: int, kind: str, x: int, y: int, end: tuple[int, int]) -> None:
+        raise DesktopError("desktop_unavailable", "Only a plain click works on Windows")
+
+    def keys_to(self, hwnd: int, strokes: tuple[Stroke, ...]) -> None:
+        raise DesktopError("desktop_not_foreground", "Focus the window first")
+
+    def part(self, hwnd: int, rect: Rect) -> tuple[bytes, int, int, bytes]:
+        raise DesktopError("desktop_unavailable", "Window pictures are not available on Windows")
+
+    def background(self) -> bool:
+        return False
+
+    def blocked(self) -> str | None:
+        return None  # The lock screen and UAC live on a desktop that Zoro cannot reach.
+
+    def quiet(self, seconds: float) -> bool:
+        return True
+
+    def watch(self, hwnd: int) -> tuple[int, str, tuple[int, int] | None]:
+        return win32.foreground() or 0, "", None
 
     def selected_text(self, hwnd: int, runtime_id: RuntimeId, limit: int) -> str | None:
         u = self._u
@@ -320,8 +345,10 @@ class UiaBackend:
     def capture(self, hwnd: int) -> tuple[bytes, str, int, int]:
         raise DesktopError("desktop_unavailable", "Window pictures are not available on Windows")
 
-    def launch(self, entry: "App") -> None:
+    def launch(self, entry: "App", hidden: bool = False) -> None:
         assert entry.launch is not None
+        if hidden:
+            raise DesktopError("desktop_unavailable", "Opening apps hidden needs Hyprland")
         try:
             os.startfile(entry.launch[1])  # ShellExecute, no shell
         except OSError:

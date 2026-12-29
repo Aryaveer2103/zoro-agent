@@ -82,6 +82,15 @@ def as_lines(view: JsonObject) -> JsonObject:
         listed = view.get(key)
         if isinstance(listed, list) and all(_plain(e) for e in listed):
             out[key] = [_line(e) for e in listed if isinstance(e, dict)]
+        elif isinstance(listed, list) and listed and all(_control(e) for e in listed):
+            out[key] = [_control_line(e) for e in listed if isinstance(e, dict)]
+    now = view.get("now")  # What a desktop action changed (D193).
+    if isinstance(now, dict):
+        changed = now.get("changed")
+        told: JsonObject = {k: v for k, v in now.items() if v}
+        if isinstance(changed, list) and changed and all(_control(e) for e in changed):
+            told["changed"] = [_control_line(e) for e in changed if isinstance(e, dict)]
+        out["now"] = told if told else "Nothing looks different"
     return out
 
 
@@ -103,6 +112,35 @@ def _short(value: JsonValue) -> JsonValue:
 
 _FIELDS = {"id", "role", "name", "attributes"}
 _BARE = re.compile(r"[A-Za-z0-9_./:?=&%#+~-]{1,300}")
+
+
+_CONTROL = {
+    "id", "role", "name", "automation_id", "state", "rect", "monitor", "depth", "actions",
+}  # fmt: skip
+
+
+def _control(element: object) -> bool:
+    return (
+        isinstance(element, dict)
+        and set(element) == _CONTROL
+        and all(isinstance(element[k], str) for k in ("id", "role", "name", "automation_id"))
+        and all(isinstance(element[k], list) for k in ("state", "actions"))
+    )
+
+
+def _control_line(element: JsonObject) -> str:
+    """`d1e4 checkbox "Terms" off [toggle]`. Where it lies says nothing that a model can use."""
+    parts = [str(element["id"]), str(element["role"])]
+    if element["name"]:
+        parts.append(json.dumps(element["name"], ensure_ascii=False))
+    if element["automation_id"]:
+        parts.append(f"id={json.dumps(element['automation_id'], ensure_ascii=False)}")
+    state, actions = element["state"], element["actions"]
+    assert isinstance(state, list) and isinstance(actions, list)
+    parts += [str(s) for s in state if s != "enabled"]
+    if useful := [str(a) for a in actions if a != "text"]:
+        parts.append(f"[{' '.join(useful)}]")
+    return " ".join(parts)
 
 
 def _plain(element: object) -> bool:

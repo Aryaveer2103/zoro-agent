@@ -30,6 +30,10 @@ _TOOLS = {
     "desktop.observe": ("Looking at the window…", "Window dekhi ja rahi hai…"),
     "desktop.selected_text": ("Reading the selected text…", "Selected text padha ja raha hai…"),
     "desktop.launch_app": ("Opening an app…", "App khul rahi hai…"),
+    "desktop.steps": ("Working in the window…", "Window mein kaam ho raha hai…"),
+    "desktop.look": ("Looking at the window…", "Window dekhi ja rahi hai…"),
+    "desktop.show": ("Your turn: use the marked spot…", "Aapki baari: marked jagah use karein…"),
+    "desktop.zoom": ("Looking closer…", "Paas se dekha ja raha hai…"),
     "desktop.focus_window": ("Switching windows…", "Window badli ja rahi hai…"),
 }
 _FIXED = {

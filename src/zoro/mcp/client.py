@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from typing import Any, Protocol
 
+from zoro.isolation.ending import end_box
 from zoro.mcp import sandbox
 from zoro.mcp.store import MAX_TOOLS, McpServer
 from zoro.tools.base import ToolError
@@ -205,8 +206,7 @@ class McpClient:
                 async with asyncio.timeout(1.0):
                     await process.wait()
             except TimeoutError:
-                with contextlib.suppress(ProcessLookupError):
-                    process.kill()  # Bubblewrap takes everything inside with it.
+                end_box(process)
                 await process.wait()
             await drained
             self.process = process  # Kept for its exit code.

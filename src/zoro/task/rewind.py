@@ -80,7 +80,14 @@ def _can(name: str, data: dict[str, Any]) -> bool:
 
 
 def describe(state: AgentState, index: int) -> str:
-    """One finished or attempted change in plain words. Page text appears only in quotes."""
+    """One finished or attempted change in plain words, on one short line: a path or a name that a
+    model or another program gave can hold anything, also commands for a terminal."""
+    words = _described(state, index)
+    return "".join(c if c.isprintable() else "\ufffd" for c in words[:300])
+
+
+def _described(state: AgentState, index: int) -> str:
+    """Page text appears only in quotes."""
     record: ToolRecord = state.tool_calls[index]
     name, given = record.call.name, record.call.arguments
     path = given.get("path")
@@ -106,6 +113,10 @@ def describe(state: AgentState, index: int) -> str:
         if target is None:
             return f"{verb} something on a web page"
         return f"{verb} “{target.name[:60]}” on {target.origin or 'an unknown site'}"
+    if name == "desktop.steps":
+        data = next((o.data for o in state.observations if o.call_id == record.call.id), None)
+        ran = f": {data.get('ran')} of {data.get('of')} steps" if data else ""
+        return f"Used a desktop app{ran}"
     if name.startswith("desktop."):
         return f"Used a desktop app ({name.removeprefix('desktop.')})"
     if name == "clipboard.write":

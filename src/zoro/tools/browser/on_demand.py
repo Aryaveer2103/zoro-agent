@@ -34,6 +34,7 @@ class OnDemandBrowser:
         self._now: Any = None
         self._starting = asyncio.Lock()
         self._next_snapshot = 0
+        self._unused = False
 
     @property
     def started(self) -> bool:
@@ -65,9 +66,23 @@ class OnDemandBrowser:
             raise AttributeError(name)
 
         async def call(*args: Any, **kwargs: Any) -> Any:
+            self._unused = False
             return await getattr(await self._running(), name)(*args, **kwargs)
 
         return call
+
+    async def warm(self) -> None:
+        """Start it, empty, before a task needs it (D197)."""
+        if self._now is None:
+            self._unused = True
+            await self._running()
+
+    async def rest(self) -> None:
+        """Close it again if it was started early and nobody needed it."""
+        async with self._starting:
+            if self._unused:
+                self._unused = False
+                await self._close()
 
     async def doubts(self) -> list[str]:
         return [] if self._now is None else list(await self._now.doubts())

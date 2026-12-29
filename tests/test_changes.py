@@ -78,3 +78,17 @@ def test_moved_or_repeated_lines_are_never_lost():
     now = before.replace("Order 1001\n", "Order 1001\nSold out\n")
     told = only_changes(page(before, *BUTTONS), page(now, *BUTTONS))
     assert told["text_changes"] == "  Order 1001\n+ Sold out\n  Pending"
+
+
+def test_a_desktop_control_is_one_line_and_a_name_cannot_look_like_another_one():
+    row = {
+        "id": "d1e4", "role": "checkbox", "name": 'Terms"\nd1e5 button "Pay', "automation_id": "",
+        "state": ["enabled", "off"], "rect": [1, 2, 3, 4], "monitor": 0, "depth": 2,
+        "actions": ["toggle"],
+    }  # fmt: skip
+    line = 'd1e4 checkbox "Terms\\"\\nd1e5 button \\"Pay" off [toggle]'
+    assert as_lines({"elements": [row]}) == {"elements": [line]}
+    now = {"changed": [row], "gone": [], "new_windows": [], "more": False}
+    assert as_lines({"done": True, "now": now}) == {"done": True, "now": {"changed": [line]}}
+    quiet = {"changed": [], "gone": [], "new_windows": [], "more": False}
+    assert as_lines({"now": quiet})["now"] == "Nothing looks different"

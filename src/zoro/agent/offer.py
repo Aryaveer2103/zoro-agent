@@ -88,7 +88,11 @@ _WORDS: tuple[tuple[str, str], ...] = (
         r"\b(look up|google|find out|news|weather|latest|current\w*|today|price\w*|web|internet|"
         r"online)\b",
     ),
-    ("desktop", r"\b(app|apps|windows?|desktop|program|editor|launch\w*|screen|terminal)\b"),
+    (
+        "desktop",
+        r"\b(app|apps|windows?|desktop|program|editor|launch\w*|screen|terminal)\b"
+        r"|\bshow me (how|where)\b",
+    ),
     ("programs", r"\b(run\w*|scripts?|command|python|code|program\w*|shell|calculat\w+)\b"),
     ("clipboard", r"\b(clipboard|copied|paste\w*|copy)\b"),
 )

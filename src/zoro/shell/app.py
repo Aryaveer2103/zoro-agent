@@ -28,7 +28,7 @@ from zoro.cli import add_run_options
 from zoro.contracts import exception_chain
 from zoro.intelligence.generative.preflight import startup_check
 from zoro.intelligence.generative.registry import ModelChoice
-from zoro.intelligence.generative.vision import sees_images
+from zoro.intelligence.generative.vision import picture_goes_to, sees_images
 from zoro.memory.service import default_path as default_memory_path
 from zoro.notify import notify
 from zoro.persona.settings import Companion
@@ -704,7 +704,9 @@ def _run_with(
     chosen_powers = powers.load(folder)
     core.task_folder = folder
     core.set_powers(chosen_powers)
-    options = powers.session_options(chosen_powers, folder, lambda: _model_sees(core))
+    options = powers.session_options(
+        chosen_powers, folder, lambda: _model_sees(core), lambda: _picture_goes_to(core)
+    )
     if chosen_powers.notifications:
         core.notify = notify
 
@@ -744,6 +746,11 @@ def _run_with(
 def _model_sees(core: ShellCore) -> bool:
     chosen = core._model_hub.view().get("selected") if core._model_hub is not None else None
     return chosen is not None and sees_images(chosen)
+
+
+def _picture_goes_to(core: ShellCore) -> str:
+    chosen = core._model_hub.view().get("selected") if core._model_hub is not None else None
+    return picture_goes_to(str(chosen)) if chosen is not None else "the model you chose"
 
 
 def _phone(core: ShellCore, log: EventLog) -> Any:

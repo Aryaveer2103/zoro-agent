@@ -19,7 +19,7 @@ from zoro.intelligence.generative.base import GenerativeModelProvider
 from zoro.intelligence.generative.credentials import CredentialError
 from zoro.intelligence.generative.preflight import startup_check
 from zoro.intelligence.generative.registry import ModelChoice
-from zoro.intelligence.generative.vision import sees_images
+from zoro.intelligence.generative.vision import picture_goes_to, sees_images
 from zoro.platform import local_data
 from zoro.policy.approvals import ApprovalDecision, PendingApproval
 from zoro.product import DATA_FOLDER
@@ -39,6 +39,9 @@ async def _prompt_approval(pending: PendingApproval) -> ApprovalDecision:
     view = await approval_view.resolve(pending)  # Refuses exactly what the shell refuses.
     call, notice, prompt = pending.call, view.notice, view.prompt
     print(notice, file=sys.stderr)
+    if view.picture is not None:  # Nobody can approve what they cannot see (D195).
+        print("Refused: this needs Zoro's window, where you see the exact spot.", file=sys.stderr)
+        return ApprovalDecision(call_id=call.id, approved=False, refused_by="system")
     for line in view.details:
         print(line, file=sys.stderr)
     while True:
@@ -348,6 +351,21 @@ def main() -> None:
 
         background(sys.argv[2:])
         return
+    if sys.argv[1:2] == ["demo"]:
+        from zoro.demo import main as demo
+
+        demo(sys.argv[2:])
+        return
+    if sys.argv[1:2] == ["doctor"]:
+        from zoro.doctor import main as doctor
+
+        doctor(sys.argv[2:])
+        return
+    if sys.argv[1:2] == ["serve"]:
+        from zoro.serve import main as serve
+
+        serve(sys.argv[2:])
+        return
     if sys.argv[1:2] == ["drill"]:
         from zoro.drill import main as drill
 
@@ -417,7 +435,10 @@ def main() -> None:
     try:
         folder = powers.data_folder()
         options = powers.session_options(
-            powers.load(folder), folder, lambda: sees_images(args.model)
+            powers.load(folder),
+            folder,
+            lambda: sees_images(args.model),
+            lambda: picture_goes_to(args.model),
         )
     except powers.PowersError as exc:
         parser.error(str(exc))

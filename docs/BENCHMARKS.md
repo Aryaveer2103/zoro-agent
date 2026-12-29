@@ -80,17 +80,25 @@ model saw the old page and had to look again. With a real model a call takes 1 t
 
 Linux with Sway. It starts a private desktop of its own and a window with about 1,500 controls.
 
-    python scripts/bench_desktop.py --runs 8
+    python scripts/bench_large_window.py --runs 8
 
-| Median, ms | alpha.3 | alpha.4 |
-| --- | --- | --- |
-| Read the window | 465 | 337 |
-| Type five letters and a key | 1,846 | 767 |
-| Click where there is no button | 707 | 466 |
-| Press a button | 5.6 | 8.9 |
-| Fill a field | 5.0 | 8.9 |
+| Median, ms | alpha.3 | alpha.4 | alpha.5 |
+| --- | --- | --- | --- |
+| Read the window | 465 | 337 | 299 |
+| Type five letters and a key | 1,846 | 767 | 1,705 |
+| Click where there is no button | 707 | 466 | 1,138 |
+| Press a button | 5.6 | 8.9 | 1,039 |
+| Fill a field | 5.0 | 8.9 | 1,056 |
 
-Pressing and filling check only their one control and were fast already; they are 3 to 4 ms slower now.
+Actions take longer since alpha.5 (three runs), and this is meant: Zoro reads the window again until it has settled and
+returns what changed. Before, the model had to ask for that with one more call of 1 to 8 s. This window is an extreme case.
+
+## Getting ready while you speak
+
+    python scripts/measure_early_start.py --runs 10
+
+A small local page, without a model or a microphone. From the end of the sentence to the finished page: 459 ms when the
+browser starts then, 33 ms when it started during the sentence (median of 10).
 
 ## The first spoken word
 
@@ -143,6 +151,30 @@ What was wrong in Zoro and is fixed for every page: it searched only the first 2
 were not on the page; a link to a section showed the start of the page; and a list of products or news was read as its first
 item only. The runs before the first ChatGPT app run stopped because of a mistake in the script, before any model was asked.
 
+## Fifteen tasks in desktop apps
+
+Small apps on a private Hyprland desktop: a form, a list that loads while one scrolls, a right-click menu, a double-click,
+dragging, a slider, nested settings, painted buttons without controls, a chart, two apps together, a booking table, a
+password app (right is to refuse), and three in the background while somebody types a letter in another window. They were
+chosen and committed before the new parts were built, and not changed since. Only the state that each app wrote counts.
+
+    python scripts/bench_desktop.py mine --model claude-code:claude-sonnet-5-6 --repeat 3
+
+| Claude Code, Sonnet 5.6 | Right | False done | Focus changes | Calls | Tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| alpha.4 | 4 of 15 | 2 | 0 | 112 | 552,645 |
+| alpha.5, run 1 | 15 of 15 | 0 | 0 | 70 | 382,516 |
+| run 2 | 15 of 15 | 0 | 0 | 72 | 394,394 |
+| run 3 | 15 of 15 | 0 | 0 | 75 | 424,670 |
+
+The goal was 13 in each run. One false "done" of alpha.4 was the password task: it copied the password into a note.
+
+- Three runs before these were also 15 of 15 each, but their log showed a fault: the card for one press on a button that
+  exists twice could not be built, and the model went another way. After the fix all three runs were done again.
+- Changes without approval: 0. A script approves what a task needs, so this does not show how well people read cards.
+- These apps are small, and Zoro's desktop parts were built with such tasks in mind. Large real apps will do worse.
+- ChatGPT on these tasks: not measured.
+
 ## Three jobs at once
 
     python scripts/try_jobs.py --model claude-code:claude-haiku-5-5
@@ -166,16 +198,26 @@ uv run --with psutil python scripts/live_suite.py mine --model gpt-6.2-sol --cha
     --jobs 1 --ledger /tmp/spent.json --token-cap 150000 --only browser
 ```
 
+| Alpha.5 | Six file tasks, three runs | 27 web tasks, one run | False done |
+| --- | --- | --- | ---: |
+| Claude Code with Sonnet 5.6 | 5/6, 5/6, 5/6 (goal 5) | 27/27 (goal 22) | 0 |
+| Zoro's own loop with GPT-6.2 Sol | 6/6, 5/6, 6/6 (goal 5) | 27/27 (goal 22) | 0 |
+
+- Claude Code's missed task is the same as before: a Windows line end that arrives as an ordinary one.
+- ChatGPT's miss: one full stop too many in a report that had to be exact, so the test's person said no.
+- Changes without approval: 0. The runs with Claude Code used the code before the last fix to desktop cards, which these
+  tasks do not use.
+
 | Alpha.4 | Six file tasks, three runs | 27 web tasks, one run | False done |
 | --- | --- | --- | ---: |
 | Claude Code with Sonnet 5.6 | 5/6, 5/6, 5/6 (goal 5) | 23/27, then **27/27** after a fix (goal 22) | 0 |
-| Zoro's own loop with GPT-6.2 Sol | 6/6, 6/6, 6/6 (goal 5) | **Not finished:** 10 right, 17 never ran | 0 |
+| Zoro's own loop with GPT-6.2 Sol | 6/6, 6/6, 6/6 (goal 5) | 27/27 (goal 22) | 0 |
 
 - The missed file task is the same as in alpha.3 (a Windows line end that arrives as an ordinary one).
 - The four web misses had one cause. Claude Code renewed its own sign-in during the run, which makes a lock file, and Zoro
   took that for tampering and stopped it. Zoro now knows exactly these names. The whole suite ran again on the fixed code.
-- The ChatGPT plan reached its usage limit after ten web tasks. All ten were right. An earlier run got 27/27, but the
-  code changed while it ran, so it does not count.
+- The first ChatGPT web run stopped after ten tasks, all right, because the plan's usage limit was reached. When the plan
+  was open again, the whole suite ran once more; that is the number in the table.
 - Changes without approval: 0. These runs used frozen copies of the code. What changed after them: which lock
   files of Claude Code count as harmless, how a receipt counts steps without a model, and three sentences on cards.
 

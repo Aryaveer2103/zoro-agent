@@ -72,7 +72,8 @@ async def observe(registry, **arguments):
 # Registration and policy.
 
 
-async def test_tools_register_with_code_owned_risks_and_only_reads_skip_approval():
+async def test_tools_register_with_code_owned_risks_and_only_reads_skip_approval(monkeypatch):
+    monkeypatch.setattr(DesktopController, "full_hands", True)
     async with desktop() as (_, registry, _):
         risks = {spec.name: spec.risk for spec in registry.specs()}
     assert risks == {
@@ -87,12 +88,15 @@ async def test_tools_register_with_code_owned_risks_and_only_reads_skip_approval
         "desktop.select": ActionRisk.EXTERNAL_WRITE,
         "desktop.toggle": ActionRisk.EXTERNAL_WRITE,
         "desktop.expand": ActionRisk.EXTERNAL_WRITE,
+        "desktop.show": ActionRisk.READ,
+        "desktop.mouse": ActionRisk.EXTERNAL_WRITE,
+        "desktop.steps": ActionRisk.EXTERNAL_WRITE,
     }
     policy = PolicyEngine()
     for name, risk in risks.items():
         expected = (
             Outcome.ALLOW
-            if name.split(".")[1] in {"list_windows", "observe", "selected_text"}
+            if name.split(".")[1] in {"list_windows", "observe", "selected_text", "show"}
             else Outcome.ASK_USER
         )
         assert policy.evaluate(risk) == expected, name
@@ -105,7 +109,9 @@ async def test_catalog_entries_are_small():
             for spec in registry.specs()
         ]
     size = len(json.dumps(catalog).encode())
-    assert size < 4200, size  # Measured and reported; desktop tools exist only when configured.
+    # Measured and reported; desktop tools exist only when configured. 4200 until alpha.4; the mouse
+    # and the list of steps (D192, D193) cost about 500 tokens per call and save whole calls.
+    assert size < 6200, size
 
 
 # Observe.
@@ -251,7 +257,9 @@ async def test_untrusted_names_are_cleaned_of_control_and_direction_characters()
 # Acting: refs, patterns and refusals.
 
 
-async def test_each_action_uses_its_pattern_and_then_every_id_is_stale():
+async def test_each_action_uses_its_pattern_and_only_a_control_seen_again_keeps_its_id():
+    """Until alpha.4 every ID was stale after an action. Since D193 Zoro reads the window again
+    after it, and the ID of a control that is gone or became another one is refused as before."""
     async with desktop() as (_, registry, fake):
         cases = [
             ("desktop.invoke", "Add one", {}, ("invoke", None)),
@@ -265,13 +273,24 @@ async def test_each_action_uses_its_pattern_and_then_every_id_is_stale():
             snapshot = await observe(registry)
             target = element(snapshot, name)
             result = await run(registry, tool, element_id=target["id"], **extra)
-            assert result["done"] is True and result["snapshot_stale"] is True
+            assert result["done"] is True and result["snapshot_stale"] is False
             assert fake.performed[-1][2:] == expected
-            with pytest.raises(ToolError) as error:
-                registry.prepare(
-                    ToolCall(name=tool, arguments={"element_id": target["id"], **extra})
-                )
-            assert error.value.code == "desktop_stale_element"
+            assert result["now"] == {"changed": [], "gone": [], "new_windows": [], "more": False}
+            again = ToolCall(name=tool, arguments={"element_id": target["id"], **extra})
+            registry.prepare(again)
+            rid = next(n.runtime_id for n in fake.trees[10] if n.name == name)
+            kept = list(fake.trees[10])
+            for change in (lambda r=rid: fake.remove(r), lambda r=rid: fake.set_node(r, name="X")):
+                current = element(await observe(registry), name)
+                fake.effect = lambda *_, c=change: c()
+                gone = await run(registry, tool, element_id=current["id"], **extra)
+                assert gone["now"]["gone"] == [current["id"]]
+                fake.effect, fake.trees[10] = None, list(kept)
+                with pytest.raises(ToolError) as error:
+                    registry.prepare(
+                        ToolCall(name=tool, arguments={"element_id": current["id"], **extra})
+                    )
+                assert error.value.code == "desktop_stale_element"
 
 
 async def test_an_id_from_an_older_snapshot_is_refused_without_retargeting():
@@ -720,7 +739,7 @@ async def test_session_registers_desktop_tools_only_with_a_config(tmp_path):
     ) as session:
         assert session.desktop is not None
         names = [s.name for s in session.registry.specs() if s.name.startswith("desktop.")]
-        assert len(names) == 11
+        assert len(names) == 13 + DesktopController.full_hands
         assert any(t.name == "zoro-uia" for t in threading.enumerate())
     assert made == [("Desk test", "Admin", "Own")]
     assert not any(t.name == "zoro-uia" for t in threading.enumerate())

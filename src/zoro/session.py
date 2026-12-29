@@ -201,6 +201,7 @@ async def open_session(
     search_url: str | None = None,
     documents: bool = False,
     can_see: Callable[[], bool] | None = None,
+    picture_goes_to: Callable[[], str] | None = None,
     mcp_config: Path | None = None,
     clipboard: bool = False,
 ) -> AsyncIterator[Session]:
@@ -302,7 +303,8 @@ async def open_session(
             if can_see is not None:
                 from zoro.desktop.tools import register_desktop_look
 
-                register_desktop_look(registry, desktop, can_see)
+                goes_to = picture_goes_to or (lambda: "the model you chose")
+                register_desktop_look(registry, desktop, can_see, goes_to)
         if documents and (workspace is not None or writer is not None):
             from zoro.tools.documents.tools import register_document_tools
 

@@ -15,6 +15,26 @@ computer from its own publisher when you install Zoro or its voice.
 | Archivo (part of the font), `ui/fonts/archivo.woff2` | SIL OFL 1.1, text beside the font |
 | JetBrains Mono (part of the font), `ui/fonts/jbmono.woff2` | SIL OFL 1.1, text beside the font |
 
+## Ideas and small parts from other projects
+
+For desktop control in 1.0.0-alpha.5 six projects were read (none of their code runs in Zoro as a dependency).
+
+| Project | Licence | What Zoro took |
+| --- | --- | --- |
+| [hypruse](https://github.com/IlyasKhallouki/hypruse) | MIT, Copyright (c) 2026 Ilyas Khallouki | Adapted: names of password windows and lock screens (`desktop/guard.py`), how Hyprland's commands are written (`desktop/compositor.py`) |
+| [freefall](https://github.com/walidboulanouar/freefall), [softfall](https://github.com/avifenesh/softfall), [computer-use-linux](https://github.com/agent-sh/computer-use-linux), [hermes-agent](https://github.com/NousResearch/hermes-agent) | MIT | Ideas only |
+| [agent-desktop](https://github.com/vercel-labs/agent-desktop) | Apache-2.0 | Ideas only |
+
+The MIT licence of hypruse: Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this
+permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
+WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR
+A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## Downloaded when you ask for it
 
 | What | When | Licence |

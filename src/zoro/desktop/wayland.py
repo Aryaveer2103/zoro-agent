@@ -21,7 +21,10 @@ _AF_UNIX: int = getattr(socket, "AF_UNIX", 1)
 _POINTERS = "zwlr_virtual_pointer_manager_v1"
 _KEYBOARDS = "zwp_virtual_keyboard_manager_v1"
 _DISPLAY = 1
-_LEFT = 0x110
+_IDLE = "ext_idle_notifier_v1"
+BUTTONS = {"left": 0x110, "right": 0x111}
+_WHEEL = 15.0  # What one notch of a common wheel moves.
+_STEP_S = 0.01
 _SETTLE_S = 0.08
 _KEY_SETTLE_S = 0.03
 
@@ -49,6 +52,8 @@ class _Client:
         self._last_id = _DISPLAY
         self.registry = self.new_id()
         self.globals: dict[str, int] = {}
+        self.versions: dict[str, int] = {}
+        self.latest: dict[int, int] = {}  # The kind of the last event of each object.
         self._screens: list[int] = []
         self.seen: dict[tuple[int, int], bytes] = {}  # The last event of each kind.
         try:
@@ -68,7 +73,7 @@ class _Client:
     def send(self, *messages: bytes) -> None:
         self._socket.sendall(b"".join(messages))
 
-    def bind(self, interface: str, missing: str) -> int:
+    def bind(self, interface: str, missing: str, version: int = 1) -> int:
         if not self.globals:
             self.send(_message(_DISPLAY, 1, self.registry))
             self.roundtrip()
@@ -76,7 +81,8 @@ class _Client:
         if name is None:
             raise DesktopError("desktop_unavailable", f"This compositor offers no {missing}")
         bound = self.new_id()
-        self.send(_message(self.registry, 0, name, interface, 1, bound))
+        version = min(version, self.versions.get(interface, 1))
+        self.send(_message(self.registry, 0, name, interface, version, bound))
         return bound
 
     def outputs(self) -> dict[tuple[int, int], int]:
@@ -111,10 +117,12 @@ class _Client:
                 name, size = struct.unpack_from("=II", body)
                 interface = body[8 : 8 + size - 1].decode("ascii", "replace")
                 self.globals[interface] = name
+                self.versions[interface] = struct.unpack_from("=I", body, len(body) - 4)[0]
                 if interface == "wl_output":
                     self._screens.append(name)
             else:
                 self.seen[target, opcode] = body
+                self.latest[target] = opcode
 
     def _next(self) -> tuple[int, int, bytes]:
         def need(size: int) -> None:
@@ -136,41 +144,192 @@ def _now() -> int:
     return int(time.monotonic() * 1000) & 0xFFFFFFFF
 
 
-def click(x: int, y: int, layout: Rect, arrived: Callable[[], bool]) -> None:
-    """Move to (x, y) of the whole layout, ask `arrived`, then press and release once."""
-    if not contains(layout, x, y):
-        raise DesktopError("desktop_element_offscreen", "The point is outside the screens")
-    client = _Client()
-    try:
-        manager = client.bind(_POINTERS, "virtual pointer to click with")
-        pointer = client.new_id()
-        width, height = layout[2] - layout[0], layout[3] - layout[1]
+class _Mouse:
+    """A virtual pointer that never goes on when it is not where it should be."""
 
-        def move(at: int) -> None:
-            client.send(
-                _message(pointer, 1, _now(), at - layout[0], y - layout[1], width, height),
-                _message(pointer, 4),
-            )
-            client.roundtrip()
+    def __init__(self, layout: Rect, at: Callable[[], tuple[int, int] | None]):
+        self._layout, self._at = layout, at
+        self._client = _Client()
+        try:
+            manager = self._client.bind(_POINTERS, "virtual pointer to click with", 2)
+            self._pointer = self._client.new_id()
+            self._client.send(_message(manager, 0, 0, self._pointer))
+        except BaseException:
+            self._client.close()
+            raise
 
-        client.send(_message(manager, 0, 0, pointer))
-        move(x)
+    def __enter__(self) -> "_Mouse":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._client.close()  # Leaving takes the pointer away again.
+
+    def _send(self, *messages: bytes) -> None:
+        self._client.send(*messages, _message(self._pointer, 4))
+        self._client.roundtrip()
+
+    def move(self, x: int, y: int) -> None:
+        left, top, right, bottom = self._layout
+        size = (right - left, bottom - top)
+        self._send(_message(self._pointer, 1, _now(), x - left, y - top, *size))
+
+    def go(self, x: int, y: int) -> None:
+        """To the point, so that the app under it knows. Then check that it is really there."""
+        self.move(x, y)
         # Without a mouse in the seat, apps learn only now that a pointer exists. Hyprland then
         # says that it is at (-1, -1) and stays silent until it moves: a click would be lost and
         # still be reported as done. One pixel aside and back tells the app the real place.
         time.sleep(_SETTLE_S)
-        move(x - 1 if x > layout[0] else x + 1)
-        move(x)
-        if not arrived():
-            raise DesktopError("desktop_pointer_moved", "The pointer is not on the element")
-        for pressed in (1, 0):
-            client.send(_message(pointer, 2, _now(), _LEFT, pressed), _message(pointer, 4))
-            client.roundtrip()
-        time.sleep(_SETTLE_S)  # Leaving takes the pointer away again.
+        self.move(x - 1 if x > self._layout[0] else x + 1, y)
+        self.move(x, y)
+        self.check(x, y)
+
+    def check(self, x: int, y: int) -> None:
+        at = self._at()
+        if at is not None and (abs(at[0] - x) > 2 or abs(at[1] - y) > 2):
+            raise DesktopError(
+                "desktop_pointer_moved", "The mouse was moved meanwhile, so Zoro stopped"
+            )
+
+    def button(self, name: str, down: bool) -> None:
+        self._send(_message(self._pointer, 2, _now(), BUTTONS[name], int(down)))
+
+    def wheel(self, across: int, notches: int) -> None:
+        """`across` 0 is up and down, 1 is sideways; more than 0 goes down or right."""
+        value = int(notches * _WHEEL * 256) & 0xFFFFFFFF
+        source = _message(self._pointer, 5, 0)
+        if self._client.versions.get(_POINTERS, 1) >= 2:
+            turn = _message(self._pointer, 7, _now(), across, value, notches & 0xFFFFFFFF)
+        else:
+            turn = _message(self._pointer, 3, _now(), across, value)
+        self._send(source, turn)
+
+
+type Where = Callable[[], tuple[int, int] | None]
+
+
+def _inside(layout: Rect, *points: tuple[int, int]) -> None:
+    if not all(contains(layout, *point) for point in points):
+        raise DesktopError("desktop_element_offscreen", "The point is outside the screens")
+
+
+def click(
+    x: int,
+    y: int,
+    layout: Rect,
+    at: Where,
+    still: Callable[[], bool],
+    button: str = "left",
+    times: int = 1,
+) -> None:
+    """Move to (x, y) of the whole layout, look once more, then press and release."""
+    _inside(layout, (x, y))
+    try:
+        with _Mouse(layout, at) as mouse:
+            mouse.go(x, y)
+            if not still():
+                raise DesktopError("desktop_occluded", "Something came in front of it")
+            for _ in range(times):
+                mouse.button(button, True)
+                mouse.button(button, False)
+            time.sleep(_SETTLE_S)
     except OSError:
         raise DesktopError("desktop_action_failed", "The click could not be sent") from None
-    finally:
-        client.close()
+
+
+def scroll(
+    x: int, y: int, layout: Rect, at: Where, still: Callable[[], bool], across: int, notches: int
+) -> None:
+    _inside(layout, (x, y))
+    try:
+        with _Mouse(layout, at) as mouse:
+            mouse.go(x, y)
+            if not still():
+                raise DesktopError("desktop_occluded", "Something came in front of it")
+            for _ in range(abs(notches)):
+                mouse.check(x, y)
+                mouse.wheel(across, 1 if notches > 0 else -1)
+                time.sleep(_STEP_S)
+            time.sleep(_SETTLE_S)
+    except OSError:
+        raise DesktopError("desktop_action_failed", "Scrolling could not be sent") from None
+
+
+def drag(
+    start: tuple[int, int],
+    end: tuple[int, int],
+    layout: Rect,
+    at: Where,
+    still: Callable[[], bool],
+) -> None:
+    """Hold, move in small steps, let go. If the person takes the mouse, it goes back to where it
+    began and lets go there, so nothing lands in a wrong place."""
+    _inside(layout, start, end)
+    far = max(abs(end[0] - start[0]), abs(end[1] - start[1]))
+    steps = min(100, max(20, far // 10))
+    try:
+        with _Mouse(layout, at) as mouse:
+            mouse.go(*start)
+            if not still():
+                raise DesktopError("desktop_occluded", "Something came in front of it")
+            mouse.button("left", True)
+            place = start
+            try:
+                time.sleep(_SETTLE_S)
+                for n in range(1, steps + 1):
+                    mouse.check(*place)
+                    place = (
+                        start[0] + round((end[0] - start[0]) * n / steps),
+                        start[1] + round((end[1] - start[1]) * n / steps),
+                    )
+                    mouse.move(*place)
+                    time.sleep(_STEP_S)
+                time.sleep(_SETTLE_S)
+                mouse.check(*end)
+            except BaseException:
+                mouse.move(*start)
+                raise
+            finally:
+                mouse.button("left", False)
+            time.sleep(_SETTLE_S)
+    except OSError:
+        raise DesktopError("desktop_action_failed", "Dragging could not be finished") from None
+
+
+class Person:
+    """Whether somebody uses the mouse or the keyboard right now. The compositor tells only that,
+    never which key. Zoro's own input counts too, for as long as `QUIET_S`."""
+
+    QUIET_S = 0.4
+
+    def __init__(self) -> None:
+        self._client = _Client()
+        try:
+            seat = self._client.bind("wl_seat", "input seat")
+            manager = self._client.bind(_IDLE, "way to see whether somebody is typing", 2)
+            self._note = self._client.new_id()
+            # The second one also ends while a video keeps the screen awake.
+            kind = 2 if self._client.versions[_IDLE] >= 2 else 1
+            quiet = int(self.QUIET_S * 1000)
+            self._client.send(_message(manager, kind, self._note, quiet, seat))
+            self._client.roundtrip()
+        except BaseException:
+            self._client.close()
+            raise
+
+    def quiet(self, seconds: float) -> bool:
+        """Wait until nobody has touched anything for a moment, at most `seconds`."""
+        end = time.monotonic() + seconds
+        while True:
+            self._client.roundtrip()
+            if self._client.latest.get(self._note) == 0:
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.03)
+
+    def close(self) -> None:
+        self._client.close()
 
 
 def symbol(character: str) -> str:

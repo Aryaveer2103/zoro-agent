@@ -24,6 +24,7 @@ class ApprovalView:
     notice: str  # CLI line printed before asking.
     prompt: str  # CLI question.
     details: tuple[str, ...] = ()
+    picture: bytes | None = None
 
 
 async def resolve(pending: PendingApproval) -> ApprovalView:
@@ -84,6 +85,7 @@ def build(pending: PendingApproval) -> ApprovalView:
             notice,
             prompt,
             tuple(json.dumps(line, ensure_ascii=True) for line in display.details),
+            display.picture,
         )
     arguments = json.dumps(call.arguments, ensure_ascii=False)
     target = pending.target

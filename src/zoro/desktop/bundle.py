@@ -15,6 +15,7 @@ from jeepney.io.blocking import DBusConnection, open_dbus_connection
 
 from zoro.desktop.backend import DesktopError
 
+_VALUE = "org.a11y.atspi.Value"
 _ACCESSIBLE = "org.a11y.atspi.Accessible"
 _NOTHING = "/org/a11y/atspi/null"
 MOST_AT_ONCE = 256  # Questions on their way at the same time.
@@ -132,6 +133,12 @@ class Bundle:
             text = name[1] if name is not None and name[0] == "s" else ""
             found.append((role, text, [k.removeprefix("org.a11y.atspi.") for k in known]))
         return found
+
+    def values(self, refs: Sequence[Ref]) -> list[float | None]:
+        """Where a slider or a number field stands."""
+        asked = (Properties(DBusAddress(r.path, r.bus, _VALUE)) for r in refs)
+        rows = self.ask([p.get("CurrentValue") for p in asked], "v")
+        return [float(r[1]) if r is not None and r[0] == "d" else None for r in rows]
 
     def actions(self, refs: Sequence[Ref]) -> list[list[str]]:
         rows = self.ask([_call(r, "Action", "GetActions") for r in refs], "a(sss)")

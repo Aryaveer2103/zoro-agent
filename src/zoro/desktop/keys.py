@@ -47,3 +47,16 @@ def parse_keys(text: str) -> tuple[Stroke, ...]:
             strokes.append(("char", token))
         position = match.end()
     return tuple(strokes)
+
+
+def moves_on(strokes: tuple[Stroke, ...]) -> bool:
+    """Whether something is typed or pressed after a Tab has moved the focus to another control."""
+    tab = ("vk", NAMED["TAB"])
+    after = strokes[strokes.index(tab) :] if tab in strokes else ()
+    return any(stroke not in (tab, ("vk", NAMED["ESC"])) for stroke in after)
+
+
+def presses(strokes: tuple[Stroke, ...]) -> bool:
+    """Whether one of the keys can press a button."""
+    keys = {("vk", NAMED["ENTER"]), ("vk", NAMED["SPACE"]), ("char", " "), ("char", "\n")}
+    return any(stroke in keys for stroke in strokes)

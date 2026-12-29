@@ -87,7 +87,7 @@ async def main():
             element_id=(await element(registry, "Name"))["id"],
             keys="{END} Łovelace{{}}",
         )
-        # Tab from Name lands in Secret: the rest of the approved keys is not typed there.
+        # Tab from Name lands in Secret: such keys are refused before the first one is sent.
         report["into_password"] = await call(
             registry,
             "desktop.send_keys",
@@ -96,6 +96,12 @@ async def main():
         )
         report["click"] = await call(
             registry, "desktop.invoke", element_id=(await element(registry, "Drawn"))["id"]
+        )
+        report["right_click"] = await call(
+            registry,
+            "desktop.mouse",
+            element_id=(await element(registry, "Drawn"))["id"],
+            action="right_click",
         )
         report["password"] = await call(
             registry,

@@ -3,6 +3,23 @@
 The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## 1.0.0-alpha.5 (2026-12-30)
+
+- Apps on your desktop: scroll, right-click, double-click, drag, sliders and open menus, each with a question.
+- Several desktop steps on one card. All are checked before the first, and Zoro stops at the first surprise.
+- Work in the background on Hyprland: your window, pointer and workspace stay as they are.
+- Clicks in a picture, only where an app shows no controls. The card shows the exact point. Before the first picture Zoro
+  says who receives it.
+- "Show me how to ..." marks the right control and leaves the click to you.
+- Zoro does not touch the desktop when the screen is locked, a password window is open or the app is a password manager,
+  and waits while you use the mouse or type in that window.
+- `zoro demo`: a real sort, receipt and undo without an account or a model. `zoro doctor`: one exact fix per problem.
+- `zoro serve`: another agent may use Zoro's file tools for one folder. Only you can answer, in Zoro's terminal.
+- Voice: Zoro's browser starts while you still speak.
+- Cards for the desktop say which one it is ("Delete" beside "Spam 1") and what a switch changes from and to.
+- An agent or MCP server that is stopped while it starts leaves no empty sandbox process behind.
+- Lists in GTK 3 apps are no longer taken for hidden after scrolling, and a number field really takes its value.
+
 ## 1.0.0-alpha.4 (2026-12-29)
 
 - A small background service, off by default: timers, downloads and routines go on with the window closed.

@@ -51,6 +51,8 @@ def split(name: str, marker: str | None, parts: int) -> list[list[str]]:
     command += (["-m", marker] if marker else []) + [name]
     done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
     tests = [line for line in done.stdout.splitlines() if line.startswith("tests/")]
+    if any(len(test) > 1000 for test in tests):  # A command line has no room for such a name.
+        return [[name]]
     return [tests[i::parts] for i in range(parts) if tests[i::parts]] or [[name]]
 
 

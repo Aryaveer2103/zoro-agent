@@ -227,6 +227,14 @@ def _control(pending: PendingApproval, view: ApprovalView) -> dict[str, Any]:
 
 _TARGET: Slots = {"role": str, "name": str}
 _CONTROL: Slots = {"role": str, "name": str, "window": str}
+_SENT: Slots = {"receiver": str}
+_SENT_HI = "window ki pictures {receiver} ko bhejna"
+
+
+def _sent(pending: PendingApproval, view: ApprovalView) -> dict[str, Any]:
+    return {"receiver": _field(view, pending, "Sent to")}
+
+
 _ENTRIES: dict[str, _Entry] = {
     "browser.click": _Entry(
         _TARGET,
@@ -369,6 +377,29 @@ _ENTRIES: dict[str, _Entry] = {
         "expand the {role} {name} in {window}",
         "{window} mein {name} {role} expand karna",
         _control,
+    ),
+    "desktop.mouse": _Entry(
+        _CONTROL,
+        "use the mouse on the {role} {name} in {window}",
+        "{window} mein {name} {role} par mouse use karna",
+        _control,
+    ),
+    "desktop.steps": _Entry(
+        {"steps": int, "window": str},
+        "do {steps} steps in {window}",
+        "{window} mein {steps} steps karna",
+        lambda pending, view: {
+            "steps": int(_field(view, pending, "Steps")),
+            "window": _field(view, pending, "Window"),
+        },
+    ),
+    "desktop.look": _Entry(_SENT, "send pictures of the window to {receiver}", _SENT_HI, _sent),
+    "desktop.zoom": _Entry(_SENT, "send pictures of the window to {receiver}", _SENT_HI, _sent),
+    "desktop.click_at": _Entry(
+        {"window": str},
+        "click the marked point in {window}",
+        "{window} mein mark kiye hue point par click karna",
+        _focus,
     ),
 }
 BUILTIN = tuple(_ENTRIES)  # Every action type Zoro ships that can reach a card.

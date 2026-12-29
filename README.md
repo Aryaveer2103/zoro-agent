@@ -14,7 +14,7 @@ the changes back. It runs on your computer, with the model you choose.
 of work and 2 model calls. The same sentence with new files: 0.09 s and no model call. Real time where the caption gives
 no other speed; two pauses between the steps are left out.</sub>
 
-> **This is an alpha (1.0.0-alpha.4), made by one person with AI help.** Use it with files you
+> **This is an alpha (1.0.0-alpha.5), made by one person with AI help.** Use it with files you
 > have a copy of. Linux is tested. **Windows is experimental:** nobody has tried this version on a
 > real Windows PC. There is no macOS version.
 
@@ -22,17 +22,20 @@ no other speed; two pauses between the steps are left out.</sub>
 
 ## How good is it, really?
 
-Measured on one laptop on 28–29 December 2026. [Run them yourself](docs/BENCHMARKS.md). Older ones are in
+Measured on one laptop from 28 to 30 December 2026. [Run them yourself](docs/BENCHMARKS.md). Older ones are in
 [docs/RESULTS.md](docs/RESULTS.md).
 
 | | |
 | --- | --- |
+| **Alpha.5:** fifteen tasks in desktop apps, Claude Code with Sonnet 5.6 | 15/15 in each of three runs; goal 13. Before this version: 4/15. The apps are small ones made for the test, on a private desktop |
+| Said "done" when it was not, in those runs | 0. Before: 2 |
+| Working in the background: your focus, pointer or workspace moved | 0 times in 9 runs (Hyprland) |
 | **Alpha.4:** twenty tasks from real life | Claude Code with Sonnet 5.6: 15/15, two runs (its five app tasks: **not measured**). ChatGPT: 18/20, two runs |
 | Said "done" when it was not, in those runs | 0 |
-| Claude Code with Sonnet 5.6, six file tasks | 5/6, 5/6, 5/6. Goal 5 |
-| Claude Code with Sonnet 5.6, 27 web tasks | 27/27. The run before it got 23: Zoro stopped the program when it renewed its sign-in. Fixed |
-| ChatGPT GPT-6.2 Sol, six file tasks | 6/6, 6/6, 6/6. Goal 5 |
-| ChatGPT GPT-6.2 Sol, 27 web tasks | **Not finished:** the plan's limit came after 10 tasks, all 10 right. Alpha.3: 26/27 |
+| Claude Code with Sonnet 5.6, six file tasks, alpha.5 | 5/6, 5/6, 5/6. Goal 5 |
+| Claude Code with Sonnet 5.6, 27 web tasks, alpha.5 | 27/27. Goal 22 |
+| ChatGPT GPT-6.2 Sol, six file tasks, alpha.5 | 6/6, 5/6, 6/6. Goal 5 |
+| ChatGPT GPT-6.2 Sol, 27 web tasks, alpha.5 | 27/27. Goal 22 |
 | Ten everyday tasks, tokens against before | 62–71% fewer with ChatGPT, 57–60% fewer with Haiku. Goal 40% |
 | Model calls for those ten | 30–42% fewer with ChatGPT. **11–21% fewer with Haiku; my goal of 30% was missed** |
 | A learned shortcut against the model | 0.15 s and no model call, against 6.1 s and 4 calls, on a small test shop |
@@ -50,6 +53,11 @@ Measured on one laptop on 28–29 December 2026. [Run them yourself](docs/BENCHM
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Aryaveer2103/zoro-agent/main/install.sh | bash
+```
+
+```bash
+zoro demo      # a real sort, its receipt and its undo in a throwaway folder; no account, no model
+zoro doctor    # what works on your computer, and one exact fix per problem
 ```
 
 No root and no sudo. It needs about 1.5 GB for itself and its browser. If your system lacks a package
@@ -73,10 +81,13 @@ The [user guide](docs/USER_GUIDE.md) has the rest.
 
 - **Files:** read, search, create, edit, sort and undo, in one folder you choose. PDF, Word and Excel too.
 - **Browser:** a separate Chromium that Zoro controls and you can watch. Take over at any time.
-- **Apps on your desktop:** only apps you put on a list (Hyprland and Sway).
+- **Apps on your desktop:** only apps you put on a list (Hyprland and Sway). Buttons, forms, menus, drag and drop, and on
+  Hyprland also in the background, while you go on working in another window.
+- **"Show me how to ...":** marks the right control on your screen and leaves the click to you.
 - **Voice:** hold a key or say "Hello Zoro". Speaking can start a task, but can never approve one.
 - **Memory:** it asks before it keeps something about you. You can read, correct and delete all of it.
 - **Tool servers (MCP) and plugins,** each in its own sandbox without your files or keys.
+- **For other agents:** `zoro serve FOLDER` lends them Zoro's file tools. Only you can say yes, in Zoro's own terminal.
 - **Telegram:** give a task and stop one from your phone. Approving still happens at the computer.
 
 ## What is different
@@ -145,6 +156,7 @@ users behind it. **Choose Zoro** if you want to see and undo each change on a Li
   an expired sign-in and going on with the next model were tested against stand-ins only. So was Telegram.
 - Control of other apps was tested in private Hyprland and Sway sessions with small test apps, LibreOffice
   Writer and a file explorer in a terminal; not with many real apps.
+- Chrome, Electron apps and Obsidian show Zoro no controls until you start them with a flag; `zoro doctor` names it.
 - GNOME and KDE: the window, files, browser and voice should work, but were not tried there. Control of
   other apps does not work there.
 - Wayland gives no app a global hotkey: you bind a key to `zoro-shell --toggle` yourself.

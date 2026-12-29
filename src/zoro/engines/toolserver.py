@@ -26,6 +26,15 @@ def outer_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", name)[:60]
 
 
+def _is_text(arguments: dict[str, Any]) -> bool:
+    """Half a character (a lone surrogate) is no text: it could not be written to any record."""
+    try:
+        json.dumps(arguments, ensure_ascii=False).encode()
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
 class ToolServer:
     def __init__(self, job: Job, path: Path):
         self.job, self.path = job, path
@@ -121,7 +130,7 @@ class ToolServer:
         meta = params.get("_meta")
         use = meta.get("claudecode/toolUseId") if isinstance(meta, dict) else None
         real = self._names().get(name) if isinstance(name, str) else None
-        if real is None or not isinstance(arguments, dict):
+        if real is None or not isinstance(arguments, dict) or not _is_text(arguments):
             answer = ToolAnswer("Unknown tool or arguments", error=True)
         else:
             answer = await self.job.call(real, arguments, use if isinstance(use, str) else None)

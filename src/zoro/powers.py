@@ -64,13 +64,19 @@ def save(folder: Path, powers: Powers) -> None:
     write_document(folder / "powers.json", {"powers": powers.model_dump(mode="json")})
 
 
-def session_options(powers: Powers, folder: Path, can_see: Callable[[], bool]) -> dict[str, Any]:
+def session_options(
+    powers: Powers,
+    folder: Path,
+    can_see: Callable[[], bool],
+    goes_to: Callable[[], str] | None = None,
+) -> dict[str, Any]:
     """The matching arguments of `open_session`."""
     servers = folder / "mcp.json"
     return {
         "web": powers.web,
         "documents": powers.documents,
         "can_see": can_see if powers.pictures else None,
+        "picture_goes_to": goes_to,
         "clipboard": powers.clipboard,
         "browser_profile": folder / "browser" if powers.own_browser else None,
         "mcp_config": servers if powers.tool_servers and servers.exists() else None,

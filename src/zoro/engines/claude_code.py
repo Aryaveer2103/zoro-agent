@@ -29,6 +29,7 @@ from zoro.engines.base import (
     Writes,
 )
 from zoro.engines.toolserver import SERVER, ToolServer
+from zoro.isolation.ending import end_box
 
 MAX_LINE = 16 * 1024 * 1024
 _PREFIX = f"mcp__{SERVER}__"
@@ -250,9 +251,8 @@ class _Run:
             self._kill()  # Before there was anything to stop.
 
     def _kill(self) -> None:
-        if self._process is not None and self._process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                self._process.kill()
+        if self._process is not None:
+            end_box(self._process)
 
     async def send(self, text: str) -> None:
         assert self._process is not None and self._process.stdin is not None

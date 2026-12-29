@@ -5,6 +5,7 @@ rectangles are in the compositor's layout coordinates (logical pixels). Which re
 and Hyprland's two focus commands were learnt from agent-sh/computer-use-linux (MIT, Avi Fenesh).
 """
 
+import contextlib
 import json
 import os
 import socket
@@ -19,6 +20,13 @@ from zoro.desktop.geometry import Monitor, Rect, contains
 _AF_UNIX: int = getattr(socket, "AF_UNIX", 1)
 _TIMEOUT_S = 2.0
 _MAX_REPLY = 8_000_000
+WORKSPACE = "zoro"  # Where Zoro opens apps that it uses in the background.
+
+
+def _lua(text: str) -> str:
+    """The text as a Lua string: everything but plain characters as a three-digit escape."""
+    plain = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 /._-:[]"
+    return '"' + "".join(chr(b) if b in plain else f"\\{b:03d}" for b in text.encode()) + '"'
 
 
 @dataclass(frozen=True)
@@ -30,6 +38,10 @@ class Window:
     focused: bool
     floating: bool
     visible: bool
+    app: str = ""  # Its class or app ID, as the app chose it.
+    workspace: str = ""
+    x11: bool = False  # Through XWayland.
+    handle: str = ""  # The name under which a picture of it can be taken while it is hidden.
 
 
 class Compositor(Protocol):
@@ -38,6 +50,8 @@ class Compositor(Protocol):
     def monitors(self) -> list[Monitor]: ...
     def overlays(self) -> list[Rect]: ...  # Bars, launchers and notifications above windows.
     def pointer(self) -> tuple[int, int] | None: ...  # None: this compositor does not say.
+    def layers(self) -> list[str]: ...  # The names of what lies above the windows.
+    def locked(self) -> bool | None: ...  # None: this compositor does not say.
 
 
 def covering(windows: list[Window], overlays: list[Rect], x: int, y: int) -> int | None:
@@ -110,6 +124,10 @@ class Hyprland:
                     focused=address == active,
                     floating=bool(row.get("floating", False)),
                     visible=bool(row.get("visible", False)),
+                    app=str(row.get("class", "")),
+                    workspace=str((row.get("workspace") or {}).get("name", "")),
+                    x11=bool(row.get("xwayland", False)),
+                    handle=str(row.get("stableId", "")),
                 )
             )
         return sorted(found, key=lambda w: not w.focused)
@@ -150,6 +168,62 @@ class Hyprland:
     def pointer(self) -> tuple[int, int] | None:
         at = self._json("cursorpos")
         return int(at["x"]), int(at["y"])
+
+    def layers(self) -> list[str]:
+        return [
+            str(row.get("namespace", ""))
+            for monitor in self._json("layers").values()
+            for level in ("2", "3")
+            for row in monitor.get("levels", {}).get(level, [])
+        ]
+
+    def locked(self) -> bool | None:
+        try:
+            said = self._json("locked")
+        except DesktopError:
+            return None  # Before 0.41 there is no such question.
+        answer = said.get("locked") if isinstance(said, dict) else None
+        return answer if isinstance(answer, bool) else None
+
+    # Work where nobody looks (D194). The commands and their Lua forms were learnt from
+    # IlyasKhallouki/hypruse (MIT, Copyright (c) 2026 Ilyas Khallouki).
+
+    def _do(self, lua: str, plain: str) -> None:
+        if self._ask(f"dispatch {lua}").strip() != "ok":
+            if self._ask(f"dispatch {plain}").strip() != "ok":
+                raise DesktopError(
+                    "desktop_action_failed",
+                    "Hyprland refused that. It cannot be done in the background now; ask the "
+                    "person whether to bring the window to the front",
+                )
+
+    def key_to(self, window: int, shift: bool, key: str) -> None:
+        """One key to that window only. The focus does not move."""
+        mods, to = "SHIFT" if shift else "", f"address:{window:#x}"
+        self._do(
+            f'hl.dsp.send_shortcut({{ mods = "{mods}", key = "{key}", window = "{to}" }})',
+            f"sendshortcut {mods}, {key}, {to}",
+        )
+
+    def keep_drawing(self, window: int) -> None:
+        """A window that nobody sees gets no frames, and its controls would go stale."""
+        to = f"address:{window:#x}"
+        with contextlib.suppress(DesktopError):  # Older versions: it only draws less often.
+            self._do(
+                f'hl.dsp.window.set_prop({{ prop = "render_unfocused", value = "1", '
+                f'window = "{to}" }})',
+                f"setprop {to} renderunfocused 1",
+            )
+
+    def open_hidden(self, command: str) -> None:
+        """Start a program on Zoro's own workspace, without going there."""
+        text = f"[workspace name:{WORKSPACE} silent] {command}"
+        self._do(f"hl.dsp.exec_cmd({_lua(text)})", f"exec {text}")
+
+    def layout(self) -> str:
+        keyboards = self._json("devices").get("keyboards", [])
+        main = next((k for k in keyboards if k.get("main")), None)
+        return str((main or {}).get("layout", "")).split(",")[0]
 
 
 class Sway:
@@ -206,6 +280,12 @@ class Sway:
                         focused=bool(node.get("focused")),
                         floating=floating,
                         visible=bool(node.get("visible")),
+                        app=str(
+                            node.get("app_id")
+                            or (node.get("window_properties") or {}).get("class")
+                            or ""
+                        ),
+                        x11=node.get("shell") == "xwayland",
                     )
                 )
                 return
@@ -248,6 +328,17 @@ class Sway:
         return found
 
     def pointer(self) -> tuple[int, int] | None:
+        return None
+
+    def layers(self) -> list[str]:
+        return [
+            str(layer.get("namespace", ""))
+            for output in self._outputs()
+            for layer in output.get("layer_shell_surfaces", [])
+            if layer.get("layer") in ("top", "overlay")
+        ]
+
+    def locked(self) -> bool | None:
         return None
 
 

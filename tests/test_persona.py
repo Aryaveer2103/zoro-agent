@@ -145,6 +145,7 @@ def samples():
         ("select", ("Action", "select")),
         ("toggle", ("Action", "toggle")),
         ("expand", ("Action", "expand")),
+        ("mouse", ("Action", "double click")),
     ):
         yield pending(
             "desktop." + tool,
@@ -155,6 +156,35 @@ def samples():
                 consequence="Acts on this control in that app; it may change data there or beyond.",
             ),
         )
+
+    yield pending(
+        "desktop.steps",
+        {"steps": [{"action": "invoke", "element_id": "d1e1"}]},
+        display=ApprovalDisplay(
+            fields=(("Window", PAGE), ("Steps", "1")),
+            consequence="Does exactly these steps in that app.",
+            details=("1. press button",),
+        ),
+    )
+    for tool in ("look", "zoom"):
+        yield pending(
+            f"desktop.{tool}",
+            {},
+            risk=ActionRisk.READ,
+            display=ApprovalDisplay(
+                fields=(("Sent to", "Anthropic (sonnet)"), ("Picture", "the window")),
+                consequence="Sends pictures of windows.",
+            ),
+        )
+    yield pending(
+        "desktop.click_at",
+        {"picture": "p1", "x": 1, "y": 1, "what": INJECTION, "sure": True},
+        display=ApprovalDisplay(
+            fields=(("Window", PAGE), ("What", INJECTION), ("Point", "1, 1")),
+            consequence="Clicks that point in that app.",
+            picture=b"\x89PNG\r\n",
+        ),
+    )
 
 
 def every_card():
@@ -349,17 +379,23 @@ def test_onboarding_grants_nothing():
 
 
 def test_every_tool_that_can_ask_has_a_builtin_template():
-    from zoro.desktop.tools import register_desktop_tools
+    from types import SimpleNamespace
+
+    from zoro.desktop.tools import register_desktop_look, register_desktop_tools
     from zoro.tools.browser.tools import register_browser_tools
     from zoro.tools.registry import ToolRegistry
 
     registry = ToolRegistry()
     register_browser_tools(registry, object())
-    register_desktop_tools(registry, object())
+    desktop = SimpleNamespace(full_hands=True)
+    register_desktop_tools(registry, desktop)
+    register_desktop_look(registry, desktop, lambda: True)
     asking = {s.name for s in registry.specs() if s.risk != ActionRisk.READ}
     asking |= {
         "browser.navigate",  # Only an address that could carry private data out (D157).
         "browser.tab",
+        "desktop.look",  # Before the first picture: who receives it (D195).
+        "desktop.zoom",
         "web.read",
         "browser.upload",
         "clipboard.read",

@@ -171,10 +171,10 @@ class TestPrivateDesktop:
         assert report["windows"]["windows"][0]["allowed"] is True
 
     def test_actions_reach_the_app(self, report):
-        for step in ("invoke", "set_text", "toggle", "keys", "click"):
+        for step in ("invoke", "set_text", "toggle", "keys", "click", "right_click"):
             assert report[step].get("done"), (step, report[step])
         state = report["state"]
-        assert (state["added"], state["remember"], state["drawn"]) == (1, True, 1)
+        assert (state["added"], state["remember"], state["drawn"]) == (1, True, 2)
         assert state["name"] == "Ada Łovelace{}"
         assert report["click"]["method"] == "input"
 
@@ -184,7 +184,7 @@ class TestPrivateDesktop:
 
     def test_refusals_hold(self, report):
         assert report["password"]["error"] == "desktop_password_field"
-        assert report["into_password"]["error"] == "desktop_focus_refused"
+        assert report["into_password"]["error"] == "desktop_password_field"
         assert report["buy"]["error"] == "desktop_financial_blocked"
         assert report["stale"]["error"] == "desktop_stale_element"
         assert report["not_allowed"]["error"] == "desktop_app_not_allowed"
@@ -193,7 +193,7 @@ class TestPrivateDesktop:
     def test_two_windows_with_one_title_are_never_mixed_up(self, report):
         assert report["not_front"]["error"] == "desktop_not_foreground"
         assert report["focus"].get("done") and report["click_after_focus"].get("done")
-        assert report["state_after"]["drawn"] == 2 and report["other"]["drawn"] == 0
+        assert report["state_after"]["drawn"] == 3 and report["other"]["drawn"] == 0
 
 
 @pytest.mark.linux_desktop

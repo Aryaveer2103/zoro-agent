@@ -8,6 +8,15 @@
    Service). Zoro never writes it to a file. In a terminal: `zoro-models add groq`.
 3. Type a task. `/` shows the commands and Ctrl+K shows all actions.
 
+## The first five minutes
+
+```bash
+zoro demo      # a real sort, its receipt and its undo, in a folder made for it; no account, no model
+zoro doctor    # checks model, voice, browser, desktop and permissions; one exact fix per problem
+```
+
+The doctor changes nothing by itself. For a fix that needs no administrator it asks, and only a typed "yes" runs it.
+
 ## Continue with ChatGPT
 
 Open Settings and choose **Continue with ChatGPT**. Finish in your browser and return to Zoro.
@@ -111,6 +120,9 @@ and spoken on your computer; nothing is sent anywhere.
   computer, and nothing is kept.
 - Talking, or the stop key, stops the speech.
 
+While you still speak, Zoro may already start its own empty browser. It opens no page and does nothing else before your
+sentence has ended.
+
 ## Keys
 
 Wayland lets no program take a global key. Bind them in your desktop. For Hyprland:
@@ -129,6 +141,19 @@ No key can approve anything.
 Settings, "Apps Zoro may use": write down each app and what Zoro may do there. It works on Hyprland and
 Sway and starts at the next start of Zoro. Install `grim` if Zoro should also look at pictures of an
 allowed window.
+
+- **Mouse, menus, drag and drop:** each with a question. For a form Zoro shows all steps on one card, checks them all first
+  and stops at the first surprise.
+- **In the background (Hyprland):** "Open ... in the background and ...". The app opens on a workspace of its own named
+  `zoro`. Your window, pointer and workspace stay as they are. What needs the real mouse cannot be done there; Zoro says so.
+- **"Show me how to ..."** marks the right control on your screen. The click stays with you.
+- **Apps that show no controls,** such as a drawing: Zoro may click a point in a picture. Before the first picture it says
+  who receives it, and the card shows the exact point. This works only in the window, not in the terminal.
+- **Chrome, Electron apps and Obsidian** hide their controls until you start them with `--force-renderer-accessibility`.
+  `zoro doctor` names the open ones and the exact command.
+
+Zoro stops when the screen is locked or a password window is open, never works in a password manager, and waits while you
+use the mouse or type in that window.
 
 ## Switches
 
@@ -161,6 +186,18 @@ sudo apt install bubblewrap apparmor-profiles
 sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 ```
+
+## Let another agent use Zoro's file tools
+
+```bash
+zoro serve ~/Documents/Taxes               # in your own terminal; add --read-only for no changes
+claude mcp add zoro -- zoro serve --connect    # once, for Claude Code; other agents start the same command
+```
+
+It is off until you start it and ends with Ctrl+C. One program at a time gets this one folder. First you let it in, then
+every change asks you, in that terminal and nowhere else. When it leaves you see the receipt and the command that takes it all
+back. An agent that may also run any command on your computer can change files without Zoro. Switch its own file
+and terminal tools off if everything should go through Zoro.
 
 ## Telegram
 

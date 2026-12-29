@@ -244,6 +244,21 @@ async def test_stop_ends_the_program_at_once(settings):
     assert not _processes(settings)
 
 
+async def test_a_box_that_is_stopped_while_it_starts_leaves_nothing_behind(tmp_path):
+    from zoro.isolation.ending import end_box
+
+    line = [confine.BWRAP, "--unshare-all", "--die-with-parent", "--new-session"]
+    line += ["--unshare-user", "--disable-userns", "--ro-bind", "/", "/", "--proc", "/proc"]
+    line += ["--dev", "/dev", "--setenv", "TAG", str(tmp_path), "/usr/bin/sleep", "60"]
+    for n in range(240):  # Killing only the launcher left about 18 of them.
+        process = await asyncio.create_subprocess_exec(*line, start_new_session=True)
+        await asyncio.sleep((n % 60) * 0.0002)
+        end_box(process)
+        await process.wait()
+    await asyncio.sleep(0.5)
+    assert not _processes(tmp_path)
+
+
 async def test_an_engine_is_not_a_plain_model(settings):
     from zoro.intelligence.generative.base import ProviderError
 

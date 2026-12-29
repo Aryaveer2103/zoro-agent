@@ -16,6 +16,7 @@ from zoro.agent.context import DEFAULT_MAX_INPUT_BYTES, ContextBudgetError, buil
 from zoro.agent.decisions import Finish, NextAction, Plan, Stop, UseTool
 from zoro.agent.offer import MORE, OfferedRegistry
 from zoro.agent.repeats import MAX_DECLINES, RepeatGuard
+from zoro.agent.showing import HOW_TO_SHOW, acts, only_showing
 from zoro.agent.state import (
     MEMORY_RECALL_ID,
     MEMORY_RECALL_TOOL,
@@ -639,8 +640,12 @@ class AgentRuntime:
                     return False
                 raise ToolError(*refused)
             prepared = self.tools.prepare(call)
+            if acts(call.name, prepared.spec.risk) and only_showing(state.goal):
+                raise ToolError("only_showing", HOW_TO_SHOW)  # D196
             outcome = self.policy.evaluate(prepared.spec.risk)
             shown = prepared.approval_display
+            if outcome == Outcome.ALLOW and prepared.asks:
+                outcome = Outcome.ASK_USER
             if outcome == Outcome.ALLOW:  # D157: an address that could carry private data asks.
                 leaving = carries_out(call, state, signed_in=self.signed_in())
                 if leaving:

@@ -30,6 +30,8 @@ class RawWindow:
     process: str  # lowercase executable basename, "" if unknown
     integrity: int | None  # mandatory integrity level RID; None when it cannot be read
     rect: Rect
+    app: str = ""  # The class or app ID that the program chose for itself.
+    visible: bool = True  # On a workspace that somebody can see.
 
 
 @dataclass(frozen=True)
@@ -45,7 +47,8 @@ class RawNode:
     rect: Rect
     depth: int
     actions: tuple[str, ...]  # subset of ACTIONS, from the Is*PatternAvailable properties
-    states: tuple[str, ...]  # "on", "off", "mixed", "expanded", "collapsed", "selected"
+    states: tuple[str, ...]  # "on", "off", "mixed", "expanded", "collapsed", "selected", "value 3"
+    popup: bool = False  # In an open menu: it can be pressed, but nobody knows where it is.
 
 
 @dataclass(frozen=True)
@@ -69,13 +72,25 @@ class DesktopBackend(Protocol):
     def focus_element(self, hwnd: int, runtime_id: RuntimeId) -> bool: ...
     def focused(self) -> tuple[int, RuntimeId] | None: ...
     # The name of what a click at the point reaches inside this element; None: not surely this one.
-    def hit(self, hwnd: int, runtime_id: RuntimeId, x: int, y: int) -> str | None: ...
+    # `inside`: any control within it will do.
+    def hit(
+        self, hwnd: int, runtime_id: RuntimeId, x: int, y: int, inside: bool = False
+    ) -> str | None: ...
     def click(self, x: int, y: int) -> None: ...
+    # D192: "right", "double", "drag" (to `end`), "scroll" (`end` is sideways or not, and notches).
+    def mouse(self, hwnd: int, kind: str, x: int, y: int, end: tuple[int, int]) -> None: ...
     def keys(self, strokes: tuple[Stroke, ...]) -> None: ...
+    def keys_to(self, hwnd: int, strokes: tuple[Stroke, ...]) -> None: ...  # D194: hidden window.
+    def background(self) -> bool: ...  # Whether this desktop can do that (D194).
+    def blocked(self) -> str | None: ...  # "locked", "prompt" or None: nothing may be done now.
+    def quiet(self, seconds: float) -> bool: ...  # Nobody touches the mouse or the keyboard.
+    def watch(self, hwnd: int) -> tuple[int, str, tuple[int, int] | None]: ...  # The person's view.
     def selected_text(self, hwnd: int, runtime_id: RuntimeId, limit: int) -> str | None: ...
     # D142: the window as a small picture, only while nothing else is in front of it.
     def capture(self, hwnd: int) -> tuple[bytes, str, int, int]: ...  # data, type, width, height
-    def launch(self, entry: "App") -> None: ...
+    # D195: one part of the window, sharp, as a PNG, and its bare pixels to compare later.
+    def part(self, hwnd: int, rect: Rect) -> tuple[bytes, int, int, bytes]: ...
+    def launch(self, entry: "App", hidden: bool = False) -> None: ...
     def close(self) -> None: ...
 
 

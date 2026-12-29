@@ -109,17 +109,62 @@ async def opened(folder, desk, kind):
     raise RuntimeError(f"{kind} did not open")
 
 
+KEYMAP = """xkb_keymap {
+xkb_keycodes { include "evdev+aliases(qwerty)" };
+xkb_types { include "complete" };
+xkb_compat { include "complete" };
+xkb_symbols { include "pc+us+inet(evdev)" };
+};\0"""
+ROWS = {"a": 30, "b": 48, "c": 46, "d": 32, "e": 18, "f": 33, "g": 34, "h": 35, "i": 23, "j": 36}
+
+
+class Keyboard:
+    """The person's keyboard: one that stays plugged in and has every key, like a real one. (wtype
+    brings a new one for each letter, with that letter's key only. Then Hyprland itself knows no
+    other key, which does not happen with a real keyboard.)"""
+
+    def __init__(self):
+        from zoro.desktop import wayland
+
+        self.wayland, self.client = wayland, wayland._Client()
+        manager = self.client.bind(wayland._KEYBOARDS, "virtual keyboard")
+        seat = self.client.bind("wl_seat", "input seat")
+        self.keyboard = self.client.new_id()
+        self.client.send(wayland._message(manager, 0, seat, self.keyboard))
+        text = KEYMAP.encode()
+        self.client.send_file(wayland._message(self.keyboard, 0, 1, len(text)), text)
+        self.client.send(wayland._message(self.keyboard, 2, 0, 0, 0, 0))
+        self.client.roundtrip()
+
+    def press(self, letter):
+        for down in (1, 0):
+            now = self.wayland._now()
+            self.client.send(self.wayland._message(self.keyboard, 1, now, ROWS[letter], down))
+            self.client.roundtrip()
+
+
 async def person(typed):
     """Somebody who writes a letter meanwhile."""
-    while True:
-        letter = "abcdefghij"[len(typed) % 10]
-        done = await asyncio.create_subprocess_exec("wtype", letter)
-        await done.wait()
-        typed.append(letter)
-        await asyncio.sleep(0.7)
+    keyboard = Keyboard()
+    await asyncio.sleep(0.2)
+    try:
+        while True:
+            letter = "abcdefghij"[len(typed) % 10]
+            keyboard.press(letter)
+            typed.append(letter)
+            await asyncio.sleep(0.7)
+    finally:
+        keyboard.client.close()
 
 
-async def inside(folder, name, model):
+def own_size(desk, window):
+    """Hyprland makes a single window as big as the screen. The log would then show all of its
+    first rows at once, never scroll and never load the last one."""
+    desk.do(f'hl.dsp.window.float({{ action = "enable", window = {window} }})')
+    desk.do(f"hl.dsp.window.resize({{ x = 700, y = 500, window = {window} }})")
+
+
+async def inside(folder, name, model, sees):
     assert os.environ.get("ZORO_TEST_PRIVATE_DESKTOP") == "1", "Only in the private desktop"
     task = next(t for t in TASKS if t.id == name)
     desk, typed, typing = Desk(), [], None
@@ -131,6 +176,8 @@ async def inside(folder, name, model):
         start(folder, "letter", "")
         window = await opened(folder, desk, "letter")
     desk.do(f"hl.dsp.focus({{ window = {window} }})")
+    if task.id == "log":
+        own_size(desk, window)
     await asyncio.sleep(1)
     allow = folder / "apps.json"
     known = [{"name": "App", "process": PYTHON.name}]
@@ -174,6 +221,7 @@ async def inside(folder, name, model):
         headless=True,
         provider_factory=build,
         browser_factory=OnDemandBrowser,
+        can_see=lambda: sees,
         desktop_config=allow,
     ) as session:
         state = AgentState(goal=task.goal)
@@ -193,7 +241,7 @@ async def inside(folder, name, model):
     (folder / "result.json").write_text(json.dumps(row))
 
 
-async def one(task, folder, model, engine, nested):
+async def one(task, folder, model, engine, nested, sees):
     sys.path.insert(0, str(ROOT / "tests"))
     import private_desktop
 
@@ -209,7 +257,7 @@ async def one(task, folder, model, engine, nested):
 
     (folder / "app.py").write_text(APPS)
     command = [sys.executable, __file__, "inside", "--inside", str(folder), "--task", task.id]
-    command += ["--model", engine]
+    command += ["--model", engine] + ([] if sees else ["--blind"])
     paths = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "scripts")]
     extra = {"PYTHONPATH": os.pathsep.join(paths), "ZORO_BENCH_HOME": str(Path.home())}
     async with await asyncio.start_unix_server(serve, str(folder / "model"), limit=2**26):
@@ -251,7 +299,7 @@ async def measure(args):
                 with tempfile.TemporaryDirectory(prefix="zoro-desk-") as temporary:
                     folder = Path(temporary)
                     began = time.perf_counter()
-                    row = await one(task, folder, model, engine, nested=True)
+                    row = await one(task, folder, model, engine, True, args.sees)
                     row = {"run": run, "all": time.perf_counter() - began} | judge(
                         task, folder, row
                     )
@@ -289,10 +337,13 @@ def main():
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--ledger", type=Path)
     parser.add_argument("--token-cap", type=int)
+    parser.add_argument(
+        "--blind", dest="sees", action="store_false", help="the model sees no pictures"
+    )
     parser.add_argument("--inside", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.inside:
-        return asyncio.run(inside(args.inside, args.task[0], args.model))
+        return asyncio.run(inside(args.inside, args.task[0], args.model, args.sees))
     if args.model.startswith("chatgpt:") and not (args.ledger and args.token_cap):
         parser.error("chatgpt needs --ledger and --token-cap")
     return asyncio.run(measure(args))

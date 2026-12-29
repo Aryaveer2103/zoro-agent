@@ -70,6 +70,13 @@ class FakeDesktop:
     gate: threading.Event | None = None  # When set, tree() blocks until released.
     focus_ok: bool = True
     closed: bool = False
+    mouse_log: list = field(default_factory=list)
+    hidden_keys: list = field(default_factory=list)
+    block: str | None = None  # "locked" or "prompt"
+    can_hide: bool = False  # Hyprland: keys can go to a window behind.
+    busy: int = 0  # How many more times the person is still typing.
+    effect: object = None  # Called with (kind, ...) after each action, to change the window.
+    parts: list = field(default_factory=list)  # Pixels for the next zoomed pictures.
 
     def __post_init__(self):
         if not self.windows_list:
@@ -152,6 +159,7 @@ class FakeDesktop:
         if found is None or wanted not in found.actions:
             raise DesktopError("desktop_no_pattern", "missing")
         self.performed.append((hwnd, tuple(runtime_id), action, value))
+        self._happen(action, tuple(runtime_id))
 
     def focus_window(self, hwnd):
         self._seen()
@@ -172,7 +180,7 @@ class FakeDesktop:
     def element_at(self, x, y):
         return self.point_owner.get((x, y))
 
-    def hit(self, hwnd, runtime_id, x, y):
+    def hit(self, hwnd, runtime_id, x, y, inside=False):
         if self.element_at(x, y) != runtime_id:
             return None
         return next(n.name for n in self.trees[hwnd] if n.runtime_id == runtime_id)
@@ -185,6 +193,40 @@ class FakeDesktop:
         self._seen()
         self.key_log.append(tuple(strokes))
 
+    def mouse(self, hwnd, kind, x, y, end):
+        self._seen()
+        self.mouse_log.append((hwnd, kind, x, y, end))
+        self._happen(kind, (x, y))
+
+    def keys_to(self, hwnd, strokes):
+        self._seen()
+        self.hidden_keys.append((hwnd, tuple(strokes)))
+
+    def background(self):
+        return self.can_hide
+
+    def blocked(self):
+        self._seen()
+        return self.block
+
+    def quiet(self, seconds):
+        self._seen()
+        self.busy -= 1
+        return self.busy < 0
+
+    def watch(self, hwnd):
+        return self.foreground_hwnd, "1", (5, 5)
+
+    def part(self, hwnd, rect):
+        self._seen()
+        width, height = rect[2] - rect[0], rect[3] - rect[1]
+        make = self.parts.pop(0) if self.parts else _dots
+        return b"png", width, height, make(width, height)
+
+    def _happen(self, *what):
+        if self.effect is not None:
+            self.effect(*what)
+
     def selected_text(self, hwnd, runtime_id, limit):
         self._seen()
         return None if self.selection is None else self.selection[:limit]
@@ -193,9 +235,9 @@ class FakeDesktop:
         self._seen()
         return b"\xff\xd8picture", "image/jpeg", 600, 400
 
-    def launch(self, entry):
+    def launch(self, entry, hidden=False):
         self._seen()
-        self.launched.append(entry.name)
+        self.launched.append((entry.name, "hidden") if hidden else entry.name)
 
     def close(self):
         self.closed = True
@@ -215,6 +257,12 @@ class FakeDesktop:
         tree = self.trees[10]
         index = next(i for i, n in enumerate(tree) if n.runtime_id == rid)
         tree[index] = replace(tree[index], **changes)
+
+
+def _dots(width, height):
+    """A picture with something to see everywhere."""
+    points = ((x, y) for y in range(height) for x in range(width))
+    return bytes((x * 7 + y * 13 + c) % 256 for x, y in points for c in b"abc")
 
 
 class FakeHighlighter:

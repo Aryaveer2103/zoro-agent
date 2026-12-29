@@ -116,6 +116,11 @@ GATE_FACTS: dict[str, dict[str, type]] = {
     "desktop.select": {},
     "desktop.toggle": {},
     "desktop.expand": {},
+    "desktop.mouse": {},
+    "desktop.steps": {"steps": int},
+    "desktop.look": {},
+    "desktop.zoom": {},
+    "desktop.click_at": {},
 }
 
 

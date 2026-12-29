@@ -135,6 +135,8 @@ def make(
 def _proof(name: str, data: dict[str, Any] | None) -> str:
     if data is None:
         return "the step reported success, with no details"
+    if data.get("stopped"):
+        return "it stopped there, as the step reported"
     if isinstance(data.get("content_sha256"), str):
         return f"written, SHA-256 {data['content_sha256'][:12]}"
     if name in OPERATIONS:

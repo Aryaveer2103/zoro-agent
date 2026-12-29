@@ -23,6 +23,25 @@ def sees_images(model: str) -> bool:
     return bool(_SEES.search(model)) and not _BLIND.search(model)
 
 
+_COMPANIES = {
+    "anthropic": "Anthropic", "anthropic-messages": "Anthropic", "claude-code": "Anthropic",
+    "openai": "OpenAI", "openai-responses": "OpenAI", "chatgpt": "OpenAI", "codex": "OpenAI",
+    "gemini": "Google", "google": "Google", "groq": "Groq", "xai": "xAI", "mistral": "Mistral",
+    "openrouter": "OpenRouter and the company behind the model",
+}  # fmt: skip
+
+
+def picture_goes_to(choice: str, local: bool = False) -> str:
+    """Who receives a picture, in words for the person: the company, or this computer."""
+    provider, _, model = choice.partition(":")
+    if local or provider in ("ollama", "lmstudio"):
+        return f"the model {model or choice} on this computer"
+    company = _COMPANIES.get(provider)
+    if company is None:
+        return f"the server you set up for {model or choice}"
+    return f"{company} ({model or provider})"
+
+
 def with_pictures(
     text: str, pictures: list[Picture], protocol: Literal["compatible", "anthropic", "responses"]
 ) -> str | list[dict[str, Any]]:

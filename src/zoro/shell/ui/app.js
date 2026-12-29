@@ -1546,10 +1546,32 @@
     var details = el("card-details");
     details.textContent = (card.details || []).join("\n");
     details.hidden = !(card.details && card.details.length);
+    showPicture(card.picture);
     showGate(card.gate);
     el("card").hidden = false;
     cardShownAt = performance.now();
     el("deny").focus();
+  }
+
+  // D195: a click on a point is only approved with the point in sight. Until the picture is drawn,
+  // and if it cannot be, the button stays off. The bytes are drawn, never loaded from an address.
+  var pictureCard = null;
+  function showPicture(data) {
+    var canvas = el("card-picture");
+    canvas.hidden = true;
+    pictureCard = data ? { drawn: false } : null;
+    if (!data) { return; }
+    var mine = pictureCard;
+    var bytes = Uint8Array.from(atob(data), function (c) { return c.charCodeAt(0); });
+    createImageBitmap(new Blob([bytes], { type: "image/png" })).then(function (image) {
+      if (pictureCard !== mine) { return; }
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext("2d").drawImage(image, 0, 0);
+      canvas.hidden = false;
+      mine.drawn = true;
+      cardShownAt = performance.now(); // Time to look at it, before a yes counts.
+    }).catch(function () { return undefined; });
   }
 
   // The write check (D99): one sentence from the template layer, and the check's own words only
@@ -1574,7 +1596,7 @@
   }
 
   function approve() {
-    if (armed()) {
+    if (armed() && !(pictureCard && !pictureCard.drawn)) {
       api().approve(cardId);
     }
   }

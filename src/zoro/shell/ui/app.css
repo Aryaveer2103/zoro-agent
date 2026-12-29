@@ -309,6 +309,8 @@ summary { cursor: pointer; border-radius: var(--r-sm); }
 .facts dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 .slab .facts dd { font-weight: 600; }
 .details { margin: var(--s3) 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--s3); border-radius: var(--r-sm); background: rgba(11, 12, 14, 0.09); font: 12px / 1.5 var(--mono); }
+.card-picture { display: block; max-width: 100%; margin: var(--s3) 0 0; border-radius: var(--r-sm); border: 1px solid var(--line); }
+.card-picture[hidden] { display: none; }
 .gate { margin-top: var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r-sm); }
 .gate[data-state="concern"] { border: 2px solid currentColor; }
 .gate-line { font-size: var(--fs-sm); font-weight: 600; }
