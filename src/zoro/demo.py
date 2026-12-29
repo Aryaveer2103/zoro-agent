@@ -81,6 +81,7 @@ async def demo(
 ) -> Literal["undone", "declined", "failed"]:
     """`undone`: sorted, taken back, and byte for byte as it was before."""
     from zoro.session import open_session, run_goal
+    from zoro.tools.browser.on_demand import OnDemandBrowser
 
     with tempfile.TemporaryDirectory(prefix="zoro-demo-", dir=place) as temporary:
         folder, data = Path(temporary, "Downloads"), Path(temporary, "zoro")
@@ -109,6 +110,7 @@ async def demo(
             provider_factory=model,
             artifact_root=data / "runs",
             headless=True,
+            browser_factory=OnDemandBrowser,  # Never needed, so never started.
             workspace_root=folder,
             workspace_write_root=folder,
         ) as session:

@@ -17,6 +17,17 @@ linux = pytest.mark.skipif(sys.platform != "linux", reason="Linux")
 # The demo.
 
 
+@pytest.fixture(autouse=True)
+def no_browser(monkeypatch):
+    """Nothing here needs one, and an installation may be without (`--no-browser`)."""
+    from zoro.tools.browser.playwright_backend import PlaywrightBackend
+
+    async def start(_):
+        raise AssertionError("a browser was started")
+
+    monkeypatch.setattr(PlaywrightBackend, "__aenter__", start)
+
+
 @linux
 async def test_the_demo_really_sorts_and_really_takes_it_back(tmp_path):
     said, asked = [], []

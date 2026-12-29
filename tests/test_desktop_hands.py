@@ -8,6 +8,8 @@ import pytest
 from desktop_fakes import MEDIUM, FakeDesktop, FakeHighlighter, _dots, node
 from test_desktop import ALLOW, Script, desktop, element, latest_id, observe, run, tool
 
+pytest.importorskip("jeepney", reason="the mouse and background work are for Linux")
+
 from zoro.agent.runtime import AgentRuntime
 from zoro.agent.showing import only_showing
 from zoro.agent.state import AgentState

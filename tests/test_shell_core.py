@@ -118,7 +118,7 @@ class Harness:
         return " | ".join(e["kind"] + ": " + e["text"] for e in self.log.read(0)["events"])
 
     @staticmethod
-    async def until(condition, limit=2.0):
+    async def until(condition, limit=10.0):  # Slow computers; only a failure waits as long.
         async with asyncio.timeout(limit):
             while not condition():  # noqa: ASYNC110 (test-only wait on fake state)
                 await asyncio.sleep(0.005)

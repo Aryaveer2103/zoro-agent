@@ -21,6 +21,8 @@ def test_the_doctor_names_a_window_that_hides_its_controls_and_its_fix_works(tmp
     browsers = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or str(
         Path.home() / ".cache/ms-playwright"
     )
+    if not any(Path(browsers).glob("chromium-*")):
+        pytest.skip("needs Playwright's Chromium")
     paths = os.pathsep.join(str(ROOT / name) for name in ("src", "tests"))
     command = [sys.executable, str(ROOT / "tests/linux_doctor_child.py"), str(tmp_path)]
     done = private_desktop.run(

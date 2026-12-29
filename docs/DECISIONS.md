@@ -27,6 +27,9 @@ Found while testing: a Bubblewrap launcher that is killed during its first milli
 behind, waiting for ever, before any program runs in it (45 of 600 starts). `isolation/ending.py` ends that process as well
 (0 of 1,800). It is used for agents and for MCP servers.
 
+Found by GitHub's checks before the release: `zoro demo` started a browser that it never used, so it failed on an
+installation without one. It takes the browser on demand now, and the tests fail if one is started.
+
 ## 2026-12-29: D200 `zoro serve`: another agent may use the file tools, and only Zoro's terminal can say yes
 
 Off unless the person starts it, in a terminal of their own; without one it refuses, so that a program cannot start it and
