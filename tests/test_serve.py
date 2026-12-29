@@ -283,8 +283,8 @@ async def test_only_one_program_at_a_time(tmp_path, place):
 @pytest.mark.parametrize(
     "line",
     [
-        b"[" * 100_000 + b"\n",
-        b"x" * 2_000_000 + b"\n",
+        pytest.param(b"[" * 100_000 + b"\n", id="deep"),
+        pytest.param(b"x" * 2_000_000 + b"\n", id="long"),
         b"\xff\xfe\x00\n",
         b'{"id": 1, "method": "tools/call", "params": {"name": ["a"], "arguments": 7}}\n',
         b'{"id": {"a": 1}, "method": {"b": 2}, "params": "x"}\n',

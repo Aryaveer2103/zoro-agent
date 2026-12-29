@@ -46,6 +46,7 @@ def run(files: list[str], marker: str | None, index: int) -> tuple[int, str, flo
         if files != alone_tests(files):
             command += [f"--deselect={test}" for test in ALONE_TESTS]
         code, output = ended(command, Path(temp) / "output.txt")
+    print(f"group {index} ended after {time.monotonic() - started:.0f} s, code {code}", flush=True)
     return code, output, time.monotonic() - started
 
 
@@ -64,7 +65,9 @@ def ended(command: list[str], told: Path) -> tuple[int, str]:
             process.kill()
             process.wait()
             code, note = 1, f"\nThe group did not end within {GROUP_S} s"
-    return code, told.read_text(encoding="utf-8", errors="replace") + note
+    text = told.read_text(encoding="utf-8", errors="replace") + note
+    # A test name of two million characters in the log once stopped GitHub's Windows machine.
+    return code, "\n".join(line[:2000] for line in text.splitlines())
 
 
 def alone_tests(files: list[str]) -> list[str]:

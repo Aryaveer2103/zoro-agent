@@ -24,6 +24,9 @@ ISOLATED = {
 
 
 def pytest_collection_modifyitems(items):
+    # Windows cannot hold such a name, and a log cannot show it: give the parameter an `id`.
+    huge = [item.nodeid[:100] for item in items if len(item.nodeid) > 8000]
+    assert not huge, f"Test names over 8,000 characters: {huge}"
     if os.environ.get("ZORO_TEST_WITHOUT_ISOLATION") != "1":
         return
     for item in items:
