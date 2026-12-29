@@ -1,6 +1,8 @@
 """Default tests never access the owner's model credentials."""
 
+import faulthandler
 import os
+import sys
 
 import pytest
 
@@ -27,6 +29,13 @@ def pytest_collection_modifyitems(items):
     for item in items:
         if item.path.stem in ISOLATED:
             item.add_marker(pytest.mark.skip(reason="no sandbox on this machine"))
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure():
+    """A thread or a program that a test left behind must not keep the tests from ending."""
+    if sys.__stderr__ is not None:
+        faulthandler.dump_traceback_later(60, exit=True, file=sys.__stderr__)
 
 
 @pytest.fixture(autouse=True)
