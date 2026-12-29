@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from zoro.autonomy.config import data_dir
-from zoro.autonomy.reports import Report
+from zoro.autonomy.health import Health
+from zoro.autonomy.reports import Report, Reports
 from zoro.autonomy.scheduler import Scheduler
 from zoro.autonomy.service import AutonomyService
 from zoro.autonomy.triggers import TriggerPoller
@@ -51,6 +52,11 @@ async def look(service: AutonomyService, opener: Opener, where: Path) -> list[Re
     told: list[Report] = []
     unattended = service.config.unattended
     if unattended.enabled and unattended.background:
+
+        def tell(report: Report) -> None:
+            Reports(service.directory).add(report)
+            told.append(report)
+
         scheduler = Scheduler(
             service.schedules,
             service.ledger,
@@ -58,6 +64,7 @@ async def look(service: AutonomyService, opener: Opener, where: Path) -> list[Re
             clock=service.clock,
             enabled=lambda: True,
             can_start=lambda: True,
+            health=Health(service.directory, service.clock, tell),
         )
         poller = TriggerPoller(
             scheduler,

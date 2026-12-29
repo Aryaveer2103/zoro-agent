@@ -308,7 +308,8 @@ async def test_keys_go_to_a_window_behind_only_where_no_password_can_be_hit():
         fake.foreground_hwnd = 11
         root, name = shot["elements"][0]["id"], element(shot, "Name")["id"]
         send = "desktop.send_keys"
-        assert await refused(registry, send, element_id=name, keys="x") == "desktop_not_foreground"
+        assert await refused(registry, send, element_id=name, keys="x") == "desktop_password_field"
+        fake.foreground_hwnd = 11
         shot = await observe(registry, window_id="w1")
         root = shot["elements"][0]["id"]
         assert await refused(registry, send, element_id=root, keys="x") == "desktop_password_field"
@@ -413,10 +414,27 @@ async def test_no_click_in_a_picture_when_the_app_names_its_controls():
     async with desktop() as (controller, registry, fake):
         looking(registry, controller)
         await run(registry, "desktop.look")
-        await run(registry, "desktop.zoom", x=300, y=200)
-        spot = {"picture": "p1", "x": 150, "y": 90, "what": "a button", "sure": True}
+        await run(registry, "desktop.zoom", x=60, y=35)
+        view = controller._views["p1"]
+        x, y = ((p - v) * view.scale for p, v in zip((160, 135), view.rect, strict=False))
+        spot = {"picture": "p1", "x": x, "y": y, "what": "a button", "sure": True}
         assert await refused(registry, "desktop.click_at", **spot) == "desktop_has_controls"
         assert fake.mouse_log == []
+
+
+async def test_a_picture_click_works_on_a_drawing_beside_named_controls():
+    """A browser names its toolbar and the page, but not what the page paints (D205)."""
+    async with desktop() as (controller, registry, fake):
+        drawn = node((42, 9), "canvas", "Map", (300, 250, 500, 400), actions=("text",))
+        fake.trees[10] = [*fake.trees[10], drawn]
+        looking(registry, controller)
+        await run(registry, "desktop.look")
+        await run(registry, "desktop.zoom", x=300, y=220)
+        view = controller._views["p1"]
+        x, y = ((p - v) * view.scale for p, v in zip((400, 320), view.rect, strict=False))
+        spot = {"picture": "p1", "x": x, "y": y, "what": "the lamp", "sure": True}
+        await run(registry, "desktop.click_at", **spot)
+        assert len(fake.mouse_log) == 1
 
 
 @pytest.mark.parametrize(
@@ -451,14 +469,13 @@ async def test_an_empty_spot_is_not_clicked():
         assert await refused(registry, "desktop.click_at", **spot) == "desktop_unclear_point"
 
 
-def test_pixels_are_read_cut_shrunk_and_written():
+def test_pixels_are_read_cut_and_written():
     raw = b"P6\n4 2\n255\n" + bytes(range(24))
     width, height, pixels = pictures.read(raw)
     assert (width, height, pixels) == (4, 2, bytes(range(24)))
     assert pictures.cut(4, pixels, (1, 0, 3, 2)) == bytes(
         [3, 4, 5, 6, 7, 8, 15, 16, 17, 18, 19, 20]
     )
-    assert pictures.smaller(4, 2, pixels, 2) == (2, 1, bytes([0, 1, 2, 6, 7, 8]))
     import io
 
     import av
@@ -520,7 +537,8 @@ LAYOUT = (0, 0, 1000, 800)
 
 
 def test_a_drag_goes_in_small_steps_and_always_lets_go(wire):
-    wayland.drag((10, 10), (210, 110), LAYOUT, lambda: tuple(wire.at), lambda: True)
+    mouse = wayland.Mouse(LAYOUT, lambda: tuple(wire.at))
+    wayland.drag(mouse, (10, 10), (210, 110), lambda: True)
     assert buttons(wire) == [[0x110, 1], [0x110, 0]] and wire.at == [210, 110]
     moves = [words[1:3] for op, words in (s for s in wire.sent if s != "closed") if op == 1]
     assert max(abs(b[0] - a[0]) for a, b in zip(moves[3:], moves[4:], strict=False)) <= 10
@@ -536,7 +554,7 @@ def test_a_drag_that_the_person_interrupts_lets_go_where_it_began(wire):
     from zoro.desktop.backend import DesktopError
 
     with pytest.raises(DesktopError, match="mouse was moved"):
-        wayland.drag((10, 10), (210, 110), LAYOUT, at, lambda: True)
+        wayland.drag(wayland.Mouse(LAYOUT, at), (10, 10), (210, 110), lambda: True)
     assert buttons(wire) == [[0x110, 1], [0x110, 0]] and wire.at == [10, 10]
 
 
@@ -544,16 +562,47 @@ def test_a_drag_that_the_person_interrupts_lets_go_where_it_began(wire):
 def test_what_came_in_front_at_the_last_moment_gets_nothing(wire, act):
     from zoro.desktop.backend import DesktopError
 
-    at = lambda: tuple(wire.at)  # noqa: E731
+    mouse = wayland.Mouse(LAYOUT, lambda: tuple(wire.at))
     with pytest.raises(DesktopError, match="in front"):
         if act == "click":
-            wayland.click(10, 10, LAYOUT, at, lambda: False, "right")
+            wayland.click(mouse, 10, 10, lambda: False, "right")
         elif act == "scroll":
-            wayland.scroll(10, 10, LAYOUT, at, lambda: False, 0, 3)
+            wayland.scroll(mouse, 10, 10, lambda: False, 0, 3)
         else:
-            wayland.drag((10, 10), (20, 20), LAYOUT, at, lambda: False)
+            wayland.drag(mouse, (10, 10), (20, 20), lambda: False)
     assert buttons(wire) == [] and not any(s[0] == 7 for s in wire.sent)
-    assert wire.sent[-1] == "closed"
+
+
+def test_the_pointer_stays_and_only_the_first_click_waits_for_the_app(wire, monkeypatch):
+    slept = []
+    monkeypatch.setattr(wayland.time, "sleep", slept.append)
+    mouse = wayland.Mouse(LAYOUT, lambda: tuple(wire.at))
+    wayland.click(mouse, 10, 10, lambda: True)
+    first = list(slept)
+    wayland.click(mouse, 40, 40, lambda: True)
+    assert first == [wayland._SETTLE_S] and slept == first and "closed" not in wire.sent
+    # Hyprland loses a click at a place that the app has not heard of: one aside, then back.
+    moves = [words[1:3] for op, words in wire.sent if op == 1]
+    assert moves == [[10, 10], [9, 10], [10, 10], [40, 40], [39, 40], [40, 40]]
+
+
+def test_a_shortcut_holds_its_modifiers_only_for_its_key(wire):
+    keyboard = wayland.Keyboard.__new__(wayland.Keyboard)
+    keyboard._client, keyboard._keyboard, keyboard._map, keyboard._new = wire, 9, b"", False
+    keyboard._client.send_file = lambda message, content: None
+    keyboard.type(["CTRL+SHIFT+s", "U0041", "U0061"], lambda: True)
+    keys = [tuple(w[1:]) if op == 1 else ("mask", w[0]) for op, w in wire.sent]
+    ctrl, shift, s, a = 29, 42, 31, 30
+    assert keys == [
+        ("mask", 0), (ctrl, 1), (shift, 1), ("mask", 5), (s, 1), (s, 0), (shift, 0), (ctrl, 0),
+        ("mask", 0), (shift, 1), ("mask", 1), (a, 1), (a, 0), (shift, 0), ("mask", 0),
+        (a, 1), (a, 0),
+    ]  # fmt: skip
+
+
+def test_every_common_character_has_one_key():
+    for character in "abcXYZ0189 .,;:-_/\\\"'!?()[]{}@#$%^&*+=~`|<>\n\t":
+        assert wayland.symbol(character) in wayland._CODES, character
 
 
 def test_the_card_text_survives_the_view():
@@ -659,7 +708,7 @@ async def test_in_a_show_me_task_the_runtime_refuses_to_act_itself():
         state = AgentState(goal="Show me how to add one in the test app")
         state = await AgentRuntime(model, registry, approval=approve).run(state)
         assert fake.performed == asked == []
-        assert state.observations[1].error.code == "only_showing"
+        assert state.observations[-1].error.code == "only_showing"
 
 
 # What the review of alpha.5 found (D201).

@@ -1,12 +1,16 @@
 # User guide
 
+Say what you want, look at the card, agree. This page explains the rest.
+
 ## Start
 
-1. Install Zoro ([README](../README.md#install-linux-64-bit-intel-or-amd)) and open it from the menu or
-   with `zoro-shell`.
-2. Choose a model. A key goes straight into your keyring (GNOME Keyring, KWallet or another Secret
-   Service). Zoro never writes it to a file. In a terminal: `zoro-models add groq`.
-3. Type a task. `/` shows the commands and Ctrl+K shows all actions.
+1. [Install Zoro](../README.md#install) and open it from the applications menu or with `zoro-shell`.
+2. Choose a model: your ChatGPT plan, your own Claude Code, a key, or a model on your computer. Keys go into
+   your system keyring and never into a file. In a terminal: `zoro-models add groq`.
+3. Choose a folder and type a task, for example: `Sort this folder: pictures into Pictures, PDFs into Papers`.
+4. Zoro shows the exact change. Press **Go ahead**, and afterwards **Undo** if you do not like the result.
+
+`/` shows the commands and Ctrl+K all actions.
 
 ## The first five minutes
 
@@ -244,3 +248,27 @@ The demonstration accepts a small set of named controls on one page. It stores a
 for text. You supply it at replay. Forms, frames, account profiles, navigation, passwords and
 shopping are outside this first version. Each replay finds the controls again and applies the
 usual permissions. A changed or ambiguous target can stop replay.
+
+## Known limits
+
+- **The model decides how well it works.** Small and free models make mistakes, and free plans are
+  slow. Zoro's checks limit the damage; they do not make a weak model clever.
+- **Your model provider reads what Zoro reads for a task:** page text, file text, your request. Use a
+  model on your own computer if that is not all right.
+- **An answer can be wrong.** The receipt proves what Zoro did, not that its words are true.
+- **Undo covers files, not the world.** A form that was sent stays sent.
+- **Words Zoro searches for go to the search sites,** also after it read a private file. An invented web
+  address asks first then; a search does not.
+- A hostile page can still get out very little text, slowly, by the choice of which of its own links a
+  model opens.
+- A real ChatGPT sign-in survived a restart and renewal, and Zoro named a real usage limit. Signing out,
+  an expired sign-in and going on with the next model were tested against stand-ins only. So was Telegram.
+- Control of other apps was tested in private Hyprland and Sway sessions with small test apps, LibreOffice, GIMP, Obsidian,
+  Files and Chromium; not with many real apps.
+- In the background Zoro cannot open an app's menu, because an open menu would take your keyboard. It says so.
+- Chrome, Electron apps and Obsidian show Zoro no controls until you start them with a flag; `zoro doctor` names it.
+- GNOME and KDE: the window, files, browser and voice should work, but were not tried there. Control of
+  other apps does not work there.
+- Wayland gives no app a global hotkey: you bind a key to `zoro-shell --toggle` yourself.
+- Helpers (several agents for one task) and routing (a cheap model for simple tasks) are experimental and
+  off. Direct routing saved time on one file listing. Two helpers took longer on paired arithmetic.

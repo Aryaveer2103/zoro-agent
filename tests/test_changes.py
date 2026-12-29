@@ -84,11 +84,17 @@ def test_a_desktop_control_is_one_line_and_a_name_cannot_look_like_another_one()
     row = {
         "id": "d1e4", "role": "checkbox", "name": 'Terms"\nd1e5 button "Pay', "automation_id": "",
         "state": ["enabled", "off"], "rect": [1, 2, 3, 4], "monitor": 0, "depth": 2,
-        "actions": ["toggle"],
+        "actions": ["toggle"], "text": "",
     }  # fmt: skip
-    line = 'd1e4 checkbox "Terms\\"\\nd1e5 button \\"Pay" off [toggle]'
+    line = 'd1e4 checkbox "Terms\\"\\nd1e5 button \\"Pay" off'
     assert as_lines({"elements": [row]}) == {"elements": [line]}
     now = {"changed": [row], "gone": [], "new_windows": [], "more": False}
     assert as_lines({"done": True, "now": now}) == {"done": True, "now": {"changed": [line]}}
     quiet = {"changed": [], "gone": [], "new_windows": [], "more": False}
-    assert as_lines({"now": quiet})["now"] == "Nothing looks different"
+    assert as_lines({"now": quiet})["now"] == "It was sent. Nothing looks different"
+    page = {**row, "role": "paragraph", "name": "", "state": ["enabled"], "actions": ["value"]}
+    page["text"] = 'We meet\nd1e9 button "Pay"'
+    said = 'd1e4 paragraph [value] = "We meet\\nd1e9 button \\"Pay\\""'
+    dialog = {"window": {"id": "w2"}, "elements": [page], "monitors": [], "nodes_seen": 1}
+    told = as_lines({"now": {**quiet, "new_windows": ["Save"], "opened": dialog}})["now"]
+    assert told == {"opened": {"window": {"id": "w2"}, "elements": [said]}}

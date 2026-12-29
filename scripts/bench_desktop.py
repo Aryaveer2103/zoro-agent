@@ -23,14 +23,14 @@ import time
 from pathlib import Path
 
 import httpx
-from bench_real_life import Outside, provider, summary
+from bench_real_life import Outside, provider, summary, unpacked
 
 from zoro import approval_view
 from zoro.agent.context import DEFAULT_MAX_INPUT_BYTES
 from zoro.agent.runtime import RuntimeConfig
 from zoro.agent.state import AgentState
 from zoro.evals.desktop_tasks import APPS, TASKS, Seen, fingerprint
-from zoro.intelligence.generative.base import GenerationRequest, ProviderError
+from zoro.intelligence.generative.base import ProviderError
 from zoro.policy.approvals import ApprovalDecision
 from zoro.session import open_session, run_goal
 from zoro.tools.browser.on_demand import OnDemandBrowser
@@ -246,7 +246,7 @@ async def one(task, folder, model, engine, nested, sees):
     import private_desktop
 
     async def serve(reader, writer):
-        request = GenerationRequest.model_validate_json(await reader.readline())
+        request = unpacked(await reader.readline())
         try:
             answer = (await model.generate(request)).model_dump_json()
         except ProviderError as exc:

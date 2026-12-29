@@ -23,8 +23,7 @@ def test_one_control_of_an_unknown_role_does_not_hide_the_window(number):
     backend = object.__new__(AtspiBackend)
     backend._a = Atspi
     backend._bundle = SimpleNamespace(
-        details=lambda refs: [(number, "Save", ["Accessible"]) for _ in refs],
-        extents=lambda refs: [None for _ in refs],
+        whole=lambda refs: [((number, "Save", ["Accessible"]), None) for _ in refs],
         actions=lambda refs: [[] for _ in refs],
     )
     seen = _Seen(Ref(":1.5", "/a/1"), (0,), 0, [])

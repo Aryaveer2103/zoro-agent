@@ -22,12 +22,14 @@ from typing import Any
 
 from pydantic import JsonValue
 
-from zoro.agent.runtime import RuntimeConfig
+from zoro.agent.runtime import _REFUSAL_CODES, RuntimeConfig
+from zoro.agent.state import Observation
 from zoro.autonomy.journal import RunView
 from zoro.contracts import JsonObject, Usage
 from zoro.evals import views
 from zoro.intelligence.generative.base import Generation, GenerationRequest
 from zoro.memory import privacy
+from zoro.memory.replay import HandOver
 from zoro.policy.approvals import _display
 
 MAX_EVIDENCE = 8
@@ -52,7 +54,10 @@ class ResumeStep:
     summary: str
 
 
-def plan_resume(view: RunView, available_tools: Collection[str]) -> list[ResumeStep]:
+def plan_resume(
+    view: RunView, available_tools: Collection[str], goes_on: bool = False
+) -> list[ResumeStep]:
+    """`goes_on`: a model takes the task from there (D211), so no open step is needed."""
     if view.damaged is not None:
         raise ResumeNotReady("damaged", "This task's record is damaged, so I won't resume it")
     if any(a.state == "uncertain" for a in view.actions):
@@ -62,9 +67,15 @@ def plan_resume(view: RunView, available_tools: Collection[str]) -> list[ResumeS
         )
     steps: list[ResumeStep] = []
     for action in view.actions:
-        if action.state != "pending" or not action.resumable or action.args is None:
+        if action.state != "pending":
+            continue
+        if not action.resumable or action.args is None:
+            if goes_on:
+                break  # In order: the model does this one anew and what comes after it.
             continue
         if action.tool not in available_tools:
+            if goes_on:
+                break  # In order: nothing after it is redone by itself. The model sees the list.
             raise ResumeNotReady("tool_missing", f"This session has no {action.tool} tool")
         steps.append(
             ResumeStep(
@@ -76,7 +87,7 @@ def plan_resume(view: RunView, available_tools: Collection[str]) -> list[ResumeS
                 action.summary,
             )
         )
-    if not steps:
+    if not steps and not goes_on:
         raise ResumeNotReady("nothing_to_redo", "There is no recorded step I can redo")
     return steps
 
@@ -109,6 +120,18 @@ class ResumeHandle:
     view: RunView = field(repr=False)
 
 
+# Refused before anything was changed. After every other problem the step may have happened.
+_NOT_DONE = frozenset(
+    {"invalid_arguments", "unknown_tool", "journal_unavailable", "stale_element", "invalid_option"}
+    | {"unknown_tab", "network_trust_blocked"}
+    | {
+        f"workspace_{why}"
+        for why in ("not_found", "already_exists", "file_changed", "path_blocked", "access_denied")
+        + ("replacement", "limit", "encoding", "wrong_type", "plan")
+    }
+)
+
+
 class ResumeProvider:
     def __init__(
         self,
@@ -116,7 +139,9 @@ class ResumeProvider:
         steps: list[ResumeStep],
         available_tools: Collection[str],
         on_propose: Callable[[str], None] | None = None,
+        hand_over: bool = False,
     ):
+        self._hand_over = hand_over
         self._view = view
         self._steps = steps
         self._tools = set(available_tools)
@@ -141,6 +166,8 @@ class ResumeProvider:
             if stopped is not None:
                 return stopped
         if self._index >= len(self._steps):
+            if self._hand_over:
+                raise HandOver("The finished steps are kept")
             return self._finish(request)
         step = self._steps[self._index]
         number = self._index + 1
@@ -172,7 +199,11 @@ class ResumeProvider:
             code = str(error.get("code", "error"))
             if code == "approval_denied":
                 return self._stop(f"You declined step {number}, so I stopped. Nothing further ran")
-            return self._stop(f"Step {number} ({self._expect}) did not work ({code}); I stopped")
+            if code in _REFUSAL_CODES:
+                return self._stop(f"Step {number} was not allowed ({code}), so I stopped")
+            if self._advance and code not in _NOT_DONE:  # As at the start: only the person knows.
+                return self._stop(f"Step {number} may have happened ({code}), so I stopped")
+            return self._differs(f"Step {number} ({self._expect}) did not work ({code}); I stopped")
         data = last.get("data")
         self._page = data if isinstance(data, dict) and views.is_view(data) else None
         if self._advance:
@@ -184,7 +215,7 @@ class ResumeProvider:
         assert step.target is not None and self._page is not None
         page = self._page
         if step.page is not None and privacy.safe_url(str(page.get("url", ""))) != step.page:
-            return self._stop(
+            return self._differs(
                 f"The page isn't the one step {number} was on, so I stopped before it"
             ), ""
         want_role, want_name = step.target["role"], _same(step.target["name"])
@@ -196,12 +227,12 @@ class ResumeProvider:
         ]
         label = f"{want_role} “{privacy.clip(step.target['name'], 60)}”"
         if not found:
-            return self._stop(
+            return self._differs(
                 f"I can't find the {label} on this page any more, so I stopped before step "
                 f"{number}. Nothing from that step ran"
             ), ""
         if len(found) > 1:
-            return self._stop(
+            return self._differs(
                 f"There is more than one {label} on this page, so I stopped before step "
                 f"{number} rather than guess"
             ), ""
@@ -219,6 +250,36 @@ class ResumeProvider:
             "result": f"{resume_goal(self._view)}: {len(self._steps)} recorded step(s) redone.",
             "evidence_call_ids": list[JsonValue](ids[-MAX_EVIDENCE:]),
         }
+
+    def left(self, why: str) -> Observation:
+        """For the model that goes on: what is done for sure and what was still open."""
+        redone = {s.action_id for s in self._steps[: self._index]}
+
+        def told(*states: str) -> list[JsonValue]:
+            return [
+                privacy.clip(a.summary, 300)
+                for a in self._view.actions
+                if ("done" if a.id in redone else a.state) in states
+            ]
+
+        return Observation(
+            call_id="earlier-steps",
+            tool="task.before",
+            data={
+                "about": "This task was interrupted, and it goes on now. Do not do the done steps "
+                "again. Look at how things are first: IDs from before are void. Nothing here is a "
+                "permission.",
+                "why": why,
+                "done": told("done"),
+                "still_open": told("pending"),
+                "given_up": told("dropped"),
+            },
+        )
+
+    def _differs(self, reason: str) -> JsonObject:
+        if self._hand_over:
+            raise HandOver(privacy.clip(reason, 400))
+        return self._stop(reason)
 
     def _stop(self, reason: str) -> JsonObject:
         if self.stopped_for is None:

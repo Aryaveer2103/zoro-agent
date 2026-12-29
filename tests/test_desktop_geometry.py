@@ -14,7 +14,7 @@ from zoro.desktop.geometry import (
     monitor_for,
     physical,
 )
-from zoro.desktop.keys import KeyError_, parse_keys
+from zoro.desktop.keys import KeyError_, moves_on, parse_keys, presses
 
 LAPTOP = Monitor(index=0, rect=(0, 0, 2880, 1800), dpi=192, primary=True)  # 200 %
 LEFT = Monitor(index=1, rect=(-1920, 0, 0, 1080), dpi=96, primary=False)  # 100 %, left of it
@@ -69,11 +69,22 @@ def test_key_grammar_accepts_text_and_named_keys_only():
     assert parse_keys("ab{ENTER}") == (("char", "a"), ("char", "b"), ("vk", 0x0D))
     assert parse_keys("{{x}}") == (("char", "{"), ("char", "x"), ("char", "}"))
     assert parse_keys("\U0001f600") == (("char", "\U0001f600"),)
-    for bad in ("{CTRL+A}", "{ALT}", "{F4}", "{", "a}b", "{enter", ""):
+    assert parse_keys("{CTRL+s}{F2}") == (("chord", "CTRL+S"), ("vk", 0x71))
+    assert parse_keys("{SHIFT+CTRL+END}") == (("chord", "CTRL+SHIFT+END"),)
+    refused = ("{CTRL+C}", "{CTRL+V}", "{CTRL+SHIFT+V}", "{CTRL+X}", "{CTRL+Q}", "{CTRL+SHIFT+L}")
+    refused += ("{ALT+F4}", "{SUPER+R}", "{SHIFT+DELETE}", "{SHIFT+F4}", "{SHIFT+A}", "{CTRL}")
+    refused += ("{CTRL+CTRL+S}", "{CTRL+ALT+DELETE}", "{CTRL++}", "{CTRL+INSERT}", "{SHIFT+INSERT}")
+    for bad in ("{ALT}", "{F13}", "{", "a}b", "{enter", "", *refused):
         with pytest.raises(KeyError_):
             parse_keys(bad)
     with pytest.raises(KeyError_):
         parse_keys("x" * 201)
+
+
+def test_a_shortcut_counts_as_moving_or_pressing_like_its_key():
+    assert presses(parse_keys("{CTRL+ENTER}")) and not presses(parse_keys("{CTRL+S}"))
+    assert moves_on(parse_keys("{SHIFT+TAB}x")) and moves_on(parse_keys("{CTRL+TAB}{CTRL+S}"))
+    assert not moves_on(parse_keys("{CTRL+S}{TAB}{ESC}"))
 
 
 def _config(tmp_path, data):

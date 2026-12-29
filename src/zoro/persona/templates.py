@@ -1083,6 +1083,17 @@ NOTICES: dict[str, tuple[Slots, dict[tuple[str, str], str]]] = {
             ): "{name} gair-maujoodgi mein complete nahi hua. Kuch nahi badla.",
         },
     ),
+    "notify_scheduled_missed": (
+        {"name": str},
+        {
+            ("friendly", "en"): "{name} didn't run. The Routines screen says when and why.",
+            ("calm", "en"): "{name} did not run. The Routines screen says when and why.",
+            ("professional", "en"): "{name} did not run. See Routines for the time and reason.",
+            ("friendly", "hi-en"): "{name} nahi chala. Kab aur kyun, Routines screen par hai.",
+            ("calm", "hi-en"): "{name} nahi chala. Kab aur kyun, Routines screen par hai.",
+            ("professional", "hi-en"): "{name} nahi chala. Samay aur kaaran Routines mein hain.",
+        },
+    ),
     "observe_on": (
         {"places": str},
         {
@@ -1248,6 +1259,7 @@ SAMPLE_SLOTS: dict[str, dict[str, Any]] = {
     "notify_waiting": {"count": 2},
     "notify_scheduled": {"name": "Morning check", "waiting": 1},
     "notify_scheduled_failed": {"name": "Morning check"},
+    "notify_scheduled_missed": {"name": "Morning check"},
     "observe_on": {"places": "Downloads, excel.exe"},
     "observe_paused": {},
     "queue_uncertain": {},

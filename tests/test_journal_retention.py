@@ -296,4 +296,5 @@ def test_session_passes_undo_history_to_the_journal():
     from zoro import session
 
     assert inspect.signature(session.open_session).parameters["undo_history"].default == 64
-    assert "WorkspaceMutations(writer, undo_history=undo_history)" in inspect.getsource(session)
+    source = inspect.getsource(session)
+    assert "WorkspaceMutations(writer, undo_folder, undo_history=undo_history)" in source

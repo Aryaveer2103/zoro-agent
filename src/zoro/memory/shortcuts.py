@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from zoro.agent.state import AgentState
-from zoro.memory import privacy, scan, sorting
+from zoro.memory import app_steps, privacy, scan, sorting
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.ids import check_id, new_id
 from zoro.memory.skills import (
@@ -81,6 +81,10 @@ def _parts(text: object) -> list[str]:
     return re.findall(r"[^\W_]+", plain.casefold())
 
 
+# Arguments of a step in an app that are Zoro's own words.
+_OURS = frozenset({"action", "group", "place", "direction", "amount", "element", "background"})
+
+
 def _names_a_value(steps: list[Step], typed: list[str]) -> bool:
     """Whether a button, link or address of the steps has a word of what was typed. Then the steps
     belong to that one value: with another one they would act on the wrong thing."""
@@ -89,7 +93,8 @@ def _names_a_value(steps: list[Step], typed: list[str]) -> bool:
     fixed: set[str] = set()
     for step in steps:
         texts = [step.expect_url, step.target.name if step.target is not None else None]
-        texts += [_GAP.sub(" ", str(v)) for v in step.args.values()]
+        texts += [_GAP.sub(" ", str(v)) for k, v in step.args.items() if k not in _OURS]
+        texts += [step.after.opens if step.after is not None else None]
         fixed |= {w for text in texts if text for w in _parts(text)}
     return bool(values & fixed)
 
@@ -99,13 +104,18 @@ def draft(state: AgentState) -> SkillDraft:
     Raises MemoryRefused when the task is not something that can be repeated."""
     base = draft_from_run(state)
     steps = [s for s in base.plan.steps if s.tool != "browser.get_page_state"]
-    if len(steps) < 2 and steps[0].tool != SORT:
+    in_app = any(s.tool == app_steps.STEPS for s in steps)
+    if len(steps) < 2 and steps[0].tool != SORT and not in_app:
         raise MemoryRefused("A shortcut needs more than one step")
-    typed = [
-        str(t.record.call.arguments.get("text", ""))
-        for t in trace(state)
-        if t.record.status == "succeeded" and t.record.call.name == "browser.type"
-    ]
+    typed = (
+        app_steps.learn(state).typed
+        if in_app
+        else [
+            str(t.record.call.arguments.get("text", ""))
+            for t in trace(state)
+            if t.record.status == "succeeded" and t.record.call.name == "browser.type"
+        ]
+    )
     steps = [_without_value(s, typed) for s in steps]
     if _names_a_value(steps, typed):
         raise MemoryRefused("What you typed is part of a button, link or address in these steps")
@@ -161,8 +171,10 @@ def _storable(text: str) -> bool:
 
 
 def _bare(step: Step) -> Step:
-    # Sorting a folder is one kind, whichever types of files were there that day (D187).
+    # Sorting a folder is one kind, whichever types of files were there that day (D187). How the
+    # steps in an app were divided into cards does not make another kind.
     args = {**step.args, "rule": ""} if step.tool == SORT else step.args
+    args = {k: v for k, v in args.items() if k != "group"}
     return step.model_copy(update={"after": None, "args": args})
 
 

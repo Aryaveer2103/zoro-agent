@@ -253,7 +253,7 @@ def _first_message(state: AgentState) -> str:
     if not state.observations and not state.tool_calls:
         return state.goal
     known: list[Any] = [
-        {"call_id": o.call_id, "tool": o.tool, "data": o.data}
+        {"call_id": o.call_id, "tool": o.tool, "data": as_lines(o.data) if o.data else o.data}
         if o.error is None
         else {"call_id": o.call_id, "tool": o.tool, "error": o.error.code}
         for o in state.observations[-8:]
@@ -315,7 +315,7 @@ class _Work:
                 self.began = perf_counter()
                 state.model_calls += 1
                 state.iteration = state.model_calls
-                if self.final is None and state.model_calls >= self.runtime.config.max_iterations:
+                if self.final is None and state.model_calls >= self.runtime._most():
                     self.final = _ITERATION_LIMIT_TURN
         elif isinstance(event, Uses):
             self.uses[event.use] = event.message

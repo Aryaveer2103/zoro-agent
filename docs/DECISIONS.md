@@ -1,5 +1,103 @@
 # Architectural decisions
 
+## 2026-12-30: D216 No visible effect is not a failure
+
+An old task found it: a painted button took the click and showed nothing, Zoro reported that nothing looked different, and the
+model pressed again. A second press can do harm. The result now says that it was sent and must not be repeated.
+
+## 2026-12-30: D215 No menu is opened behind the person
+
+Found by a hidden task, after the scored runs: a menu that opens in a background window gets the keyboard at once, so the
+letters that the person typed in another window went into that menu and could start its entries. Hyprland gives an open menu
+the keyboard and has no rule against it. Zoro now refuses to open menus and drop-down lists, and the menu keys, in a window
+that is not in front, and says what else works. An entry that the app already lists may be pressed. alpha.5 has this fault.
+
+## 2026-12-30: D214 A folder is listed up to 100 entries, not 10
+
+Seen in a recording: twelve files took two lists, two moves and two questions, and no shortcut was offered. The size limit of
+a result stays and mostly ends a list first. The note "the write check couldn't run" is now a quiet line without a frame; a
+frame is for a real concern.
+
+## 2026-12-30: D213 What the review of alpha.6 found
+
+A fresh reviewer attacked D202 to D212 and proved twelve defects. All fixed, each with a test that failed first
+(`tests/test_alpha6_review.py`); the two that needed a real desktop were repeated there.
+
+- **Any shortcut may move the focus**, not only Tab. `{CTRL+SHIFT+TAB}{SPACE}` pressed "Buy now" in a test window. Now only a
+  short list of editing keys counts as staying; after every other one the window is checked for payments and password fields.
+- **A payment that the app names** is not clicked in a picture either, however it is drawn.
+- **The focus hold ends** with a refusal, a stop and with Zoro itself, and showing a control never sets it.
+- **After a crash or a lost connection:** a step that may have happened ends the resumed task and waits for the person. A "no"
+  is kept. A task that simply failed while offline is over. The model gets the whole goal, not the shortened one.
+- **A learned switch knows its way:** "switch on" does nothing to a switch that is on; the model takes over.
+- **A press counts** only by a new window of the same app. Text in a field that was not there before ends the list of steps.
+- `{CTRL+s}` is a shortcut, not typed text. A full disk is told although nothing can be saved. A connection without a
+  gateway address is a network.
+
+## 2026-12-30: D212 Knights are three readers on the ordinary runs, and they stay off
+
+Rebuilt small (`task/knights.py`): two or three readers at the same time, each with one question, the sources of its part,
+no tool and a token limit of its own. They only read. Every fact comes with the exact words, and code looks whether those
+words stand in the source. Measured once on the three knight tasks with Sonnet 5.6 (readers: Haiku 5.5): right 3 of 3 both
+ways, but median 15.7 s against 11.6 s for one agent, with 1.14 times the tokens. One agent already reads nine or twelve files
+in one step, so there is nothing to win. The goal (1.5 times faster) is missed: no setting turns them on, and they are not
+advertised. A window with names and stop buttons was not built for something that stays off.
+
+The old path (`zoro.knights`, only with `--phase8-config`) stays for now, because the isolated browser, the route budgets and
+the gates GK and G9 are built on it. Its "Team" screen no longer shows where it cannot work.
+
+## 2026-12-30: D211 A task goes on after a crash or a lost connection
+
+When the connection is gone, a task waits for it, at most three times, and says so. A task that ended through the network or a
+crash can be continued: the new run is told what was done before and looks again before it changes anything. Limit: a task that
+had not yet proposed a change leaves no record to go on from. Text that lands in another control than the approved one ends the
+list of steps, and the app's own undo is offered.
+
+## 2026-12-30: D210 Routines say what they need, miss and use
+
+A routine pauses with a reason when the disk has under 1 GB free, and names a run that was missed, once. A source that could
+not be read is said in the result. The same answer as last time is not announced again. The card shows the daily use.
+`zoro demo` with moves that fail now says that it failed; before, it said "undone", which was false.
+
+## 2026-12-30: D209 Eyes that wake on change, and a place that is found twice
+
+Zoro listens to the compositor for changed parts of one window instead of taking pictures all the time; a playing video is
+ignored. The model gets an overview of at most 1,024 points and then the needed part sharp, also of a hidden window. A place in
+a picture is found, looked at closely and found again; two answers more than 32 points apart are no answer.
+
+## 2026-12-30: D208 Steps in an app become shortcuts
+
+Saved as role, name and place, never as an ID. Typed text is a gap to fill, not saved. A replay finds each control anew and
+goes through the same policy and cards as any other task.
+
+## 2026-12-30: D207 The focus is held for a dialog in the background
+
+A background task may give a dialog the focus inside its app without taking it from the person. Without this, one task said
+"done" while the text had gone elsewhere (found in the shared set, fixed, with a test).
+
+## 2026-12-30: D206 The first look is free, and fewer tools are described
+
+A task that names an open window starts with what is in that window. Tools that a task does not need are not described. Work in
+apps may take 24 steps; before, right tasks ended at the limit of 13.
+
+## 2026-12-30: D205 A click in a picture is allowed beside named controls
+
+Where a control has a name, the name is used. A drawn area in the same window may be clicked by place, with a card.
+
+## 2026-12-30: D204 One warm pointer and keyboard, no fixed waits
+
+They are made once for a task and end with it. Zoro waits for the change itself, not for a time. When the person moves the
+mouse, types or stops, everything that is queued ends.
+
+## 2026-12-30: D203 Keys have a grammar
+
+Chords such as `<CTRL+S>` are allowed by name. Refused: Alt and Super, Ctrl with C, X, V or Q, Ctrl+Shift+L, Shift+Delete.
+
+## 2026-12-30: D202 One reader that listens
+
+Zoro keeps the controls of a window and reads again only what the app reports as changed; questions go in one bundle. The
+cache of the toolkits was slower when measured, so it is not used.
+
 ## 2026-12-29: D201 What the review of alpha.5 found, and the rules that follow
 
 A fresh reviewer attacked D192 to D200. Twelve findings, all fixed, each with a test that failed first:

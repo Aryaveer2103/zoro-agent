@@ -313,6 +313,8 @@ summary { cursor: pointer; border-radius: var(--r-sm); }
 .card-picture[hidden] { display: none; }
 .gate { margin-top: var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r-sm); }
 .gate[data-state="concern"] { border: 2px solid currentColor; }
+.gate[data-state="unavailable"] { padding: 0; border: 0; }
+.gate[data-state="unavailable"] .gate-line { font-weight: 400; }
 .gate-line { font-size: var(--fs-sm); font-weight: 600; }
 .gate-reason { margin-top: 2px; font: var(--fs-xs) / 1.5 var(--mono); overflow-wrap: anywhere; }
 .decisions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); margin-top: var(--s4); }

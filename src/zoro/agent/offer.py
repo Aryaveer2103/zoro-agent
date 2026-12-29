@@ -12,12 +12,22 @@ import re
 
 from pydantic import Field
 
-from zoro.contracts import Model
+from zoro.contracts import JsonObject, Model
 from zoro.policy.risk import ActionRisk
 from zoro.tools.base import PreparedCall, Tool, ToolCall, ToolError, ToolSpec
 from zoro.tools.registry import RegisteredTool, ToolRegistry
 
 MORE = "tools.more"
+# Each is also a kind of step in desktop.steps, which is described. They still work by name.
+UNTOLD = frozenset(
+    f"desktop.{n}"
+    for n in ("invoke", "set_text", "send_keys", "select", "toggle", "expand", "mouse")
+)
+# Described only when the goal has such a word.
+_RARE = {
+    "desktop.selected_text": r"\b(select\w*|marked|highlight\w*)\b",
+    "desktop.show": r"\b(show|how|where|teach|explain|guide|pay\w*|buy\w*|password|sign|log)\b",
+}
 FEW = 9  # Up to this many tools are simply all described.
 
 # group -> (what it is for, its tools or their prefix)
@@ -124,6 +134,27 @@ def groups_for(goal: str) -> set[str]:
     return found or {"files", "web"}
 
 
+def window_for(goal: str, windows: list[JsonObject], about_apps: bool) -> JsonObject | None:
+    """The open window that the goal names by its title or program, else, for a goal about an app,
+    the only one there is. Two that fit equally well are not guessed between."""
+    words = set(re.findall(r"\w{3,}", goal.casefold())) - _COMMON
+    scored = []
+    for window in windows:
+        said = f"{window.get('title')} {window.get('process')}".casefold()
+        scored.append(len(words & set(re.findall(r"\w{3,}", said))))
+    best = max(scored, default=0)
+    if best and scored.count(best) == 1:
+        return windows[scored.index(best)]
+    return windows[0] if about_apps and len(windows) == 1 else None
+
+
+# Words that stand in many titles and goals and point to no window.
+_COMMON = frozenset(
+    "the and for with that this from into new open file files folder page window document save "
+    "add change write read find list home data note notes untitled bin python app".split()
+)
+
+
 def group_of(name: str) -> str:
     for group, (_, members) in GROUPS.items():
         if any(name == m or (m.endswith(".") and name.startswith(m)) for m in members):
@@ -137,7 +168,13 @@ class OfferedRegistry(ToolRegistry):
     def __init__(self, inner: ToolRegistry, goal: str):
         super().__init__()
         self._inner = inner
-        self.all = inner.specs()
+        steps = any(s.name == "desktop.steps" for s in inner.specs())
+        self.all = [
+            s
+            for s in inner.specs()
+            if not (steps and s.name in UNTOLD)
+            and (s.name not in _RARE or re.search(_RARE[s.name], goal.casefold()))
+        ]
         self._groups: dict[str, list[ToolSpec]] = {}
         for spec in self.all:
             self._groups.setdefault(group_of(spec.name), []).append(spec)
@@ -147,6 +184,7 @@ class OfferedRegistry(ToolRegistry):
         self.open |= {g for g in self._groups if g not in GROUPS and g.casefold() in named}
         if not self.open:
             self.open = {"files", "web", "browser"} & set(self._groups)
+        self.open |= {"knights"} & set(self._groups)  # Only there when it was switched on (D212).
         self.changes = 0
 
     @property
@@ -175,6 +213,11 @@ class OfferedRegistry(ToolRegistry):
             ActionRisk.READ,
             handler,
         )
+
+    def show(self, group: str) -> None:
+        if group in self._groups and group not in self.open:
+            self.open.add(group)
+            self.changes += 1
 
     def specs(self) -> list[ToolSpec]:
         shown = [s for s in self.all if group_of(s.name) in self.open]

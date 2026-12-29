@@ -127,7 +127,7 @@
     // Unfinished tasks
     var unfinished = section("Unfinished tasks", "au-unfinished");
     els.unfinished = kit.h("ul", { class: "mlist", "aria-live": "polite" });
-    unfinished.appendChild(kit.h("p", { class: "help", text: "Tasks that were interrupted when Zoro closed. Nothing runs again until you say so, and every step asks for your yes again." }));
+    unfinished.appendChild(kit.h("p", { class: "help", text: "Tasks that were interrupted: Zoro closed, or the network stayed away. Nothing runs again until you say so, and every step asks for your yes again." }));
     unfinished.appendChild(els.unfinished);
     root.appendChild(unfinished);
 
@@ -241,7 +241,7 @@
     }
     els.reports.textContent = "";
     (mine.reports || []).forEach(function (report) {
-      var words = { done: "Done", failed: "Did not finish", refused: "Did not run", limit: "Did not run" };
+      var words = { done: "Done", failed: "Did not finish", refused: "Did not run", limit: "Did not run", paused: "Paused", missed: "Missed" };
       els.reports.appendChild(kit.h("li", { class: "mrow" }, [
         kit.h("p", { class: "mtext", text: report.at + "  " + report.name + ": " + (words[report.status] || report.status) }),
         kit.h("p", { class: "mmeta", text: report.text }),
@@ -386,8 +386,8 @@
   var STATUS = {
     ready: "Ready to finish",
     needs_decision: "A step may or may not have happened",
-    cannot_redo: "Can't be redone automatically",
-    nothing_left: "Nothing left to redo",
+    cannot_redo: "Your model does the open step again",
+    nothing_left: "Interrupted; the finished steps are kept",
     damaged: "The record is damaged",
   };
   var STATE = { pending: "not done yet", uncertain: "may have happened", done: "done", dropped: "given up" };
@@ -448,8 +448,8 @@
         }
       });
       var controls = kit.h("div", { class: "task-controls" });
-      if (row.status === "ready") {
-        controls.appendChild(button("Finish the steps", function () {
+      if (["ready", "nothing_left", "cannot_redo"].indexOf(row.status) >= 0) {
+        controls.appendChild(button("Go on with it", function () {
           act("unfinished.resume", { id: row.id });
         }));
       }

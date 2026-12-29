@@ -15,6 +15,7 @@ from zoro.tools.base import ToolCall, ToolError
 from zoro.tools.registry import ToolRegistry
 from zoro.tools.workspace import windows
 from zoro.tools.workspace.capability import WorkspaceCapability
+from zoro.tools.workspace.contracts import MAX_ENTRIES
 from zoro.tools.workspace.tools import register_workspace_tools
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="real Windows handles required")
@@ -452,11 +453,11 @@ async def test_list_is_bounded_and_visibly_partial(tree):
     root, _ = tree
     child = root / "many"
     await asyncio.to_thread(child.mkdir)
-    for index in range(11):
+    for index in range(MAX_ENTRIES + 1):
         await asyncio.to_thread((child / f"{index}.txt").write_bytes, b"fact")
     async with grant(root) as cap:
         result = await invoke(cap, root, "workspace.list", {"path": "many"}, probe=child)
-        assert len(result.entries) == 10 and result.scanned_entries == 11
+        assert 60 < len(result.entries) <= MAX_ENTRIES
         assert not result.complete and result.limit_reason == "result_limit"
 
 

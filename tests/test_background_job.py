@@ -174,6 +174,7 @@ async def test_the_days_tokens_are_a_limit_also_across_starts_and_crashes(tmp_pa
     world.now = T0 + timedelta(hours=2, seconds=5)
     assert [r.status for r in await world.look()] == ["limit"] and world.calls == 1
     world.now = T0 + timedelta(days=1, hours=1, seconds=5)
+    world.answers = [{"kind": "finish", "result": "Something else."}]
     assert [r.status for r in await world.look()] == ["done"]
     # A run that never came back keeps its whole allowance taken.
     spent = Spent(tmp_path / "x", lambda: T0)
@@ -326,3 +327,80 @@ def test_only_the_exact_sentence_is_understood(command, known):
 
     asked = understand(command)
     assert (asked is not None and asked.kind == "download") is known
+
+
+# What a person wants to know about it (D210).
+
+
+async def test_a_full_disk_pauses_it_once_and_says_so(tmp_path, monkeypatch):
+    world = await with_routine(tmp_path)
+    monkeypatch.setattr("zoro.autonomy.health.shutil.disk_usage", lambda _: Usage_(20 * 1024**2))
+    world.now += timedelta(hours=1, seconds=5)
+    (report,) = await world.look()
+    assert report.status == "paused" and "20 MB are free" in report.text and world.calls == 0
+    assert await world.look() == []  # Told once, and nothing was claimed:
+    monkeypatch.setattr("zoro.autonomy.health.shutil.disk_usage", lambda _: Usage_(10**12))
+    (report,) = await world.look()
+    assert report.status == "done" and world.calls == 1
+
+
+class Usage_:
+    def __init__(self, free):
+        self.free = free
+
+
+async def test_a_missed_time_says_when_and_why(tmp_path, monkeypatch):
+    world = await with_routine(tmp_path, every_s=3600, late_s=60)
+    world.now = T0 + timedelta(hours=3, minutes=10)
+    (report,) = await world.look()
+    assert report.status == "missed" and world.calls == 0
+    assert report.text.startswith("Missed 3 times, last ") and "asleep" in report.text
+    monkeypatch.setattr("zoro.autonomy.health.shutil.disk_usage", lambda _: Usage_(0))
+    world.now = T0 + timedelta(hours=4, seconds=5)
+    assert [r.status for r in await world.look()] == ["paused"]
+    world.now = T0 + timedelta(hours=4, minutes=10)
+    (report,) = await world.look()
+    assert report.status == "missed" and "MB are free" in report.text  # The real reason.
+
+
+async def test_the_same_answer_again_disturbs_nobody(tmp_path):
+    world = await with_routine(tmp_path)
+    seen = []
+    for hour, words in enumerate(("Two bills.", "Two  bills.", "Three bills.", "Two bills."), 1):
+        world.answers = [{"kind": "finish", "result": words}]
+        world.now = T0 + timedelta(hours=hour, seconds=5)
+        seen += [r.status for r in await world.look()]
+    assert seen == ["done", "unchanged", "done", "done"]
+    assert len(Reports(tmp_path / "autonomy").take()) == 3
+
+
+async def test_it_says_which_sources_it_could_not_read(tmp_path):
+    world = await with_routine(tmp_path)
+    world.down = True
+    urls = ["https://news.example/today"]
+    read = {"kind": "tool", "call": {"name": "web.read", "arguments": {"urls": urls}}}
+    world.answers = [read, {"kind": "finish", "result": "No news."}]
+    world.now += timedelta(hours=1, seconds=5)
+    (report,) = await world.look()
+    assert report.text == "No news.\n\nCould not be read: https://news.example/today"
+
+
+@pytest.mark.parametrize(
+    "fields, words",
+    [
+        ({"kind": "interval", "every_s": 3600}, "About 6 runs, roughly 100,000 tokens a day"),
+        ({"kind": "daily", "at": "09:00"}, "About 1 run, roughly 18,000 tokens a day"),
+        ({"kind": "once", "when": "2026-12-30T10:00"}, "One run, roughly 18,000 tokens."),
+        (
+            {"kind": "daily", "at": "09:00", "page": "https://a.example/x"},
+            "Up to 1 run, roughly 18,000 tokens a day; nothing on days when the page stays",
+        ),
+    ],
+)
+def test_the_card_says_what_a_day_roughly_uses(fields, words):
+    from zoro.autonomy.health import daily_use
+
+    schedule = Schedule(
+        id="a" * 32, name="N", goal="G", scope="S", created=T0.isoformat(), **fields
+    )
+    assert daily_use(schedule, 100_000).startswith(words)

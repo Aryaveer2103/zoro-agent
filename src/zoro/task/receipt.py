@@ -113,8 +113,13 @@ def make(
     used, price = fuel.tokens(state.usage), fuel.cost(state.usage)
     calls_known = len(state.usage) == state.model_calls
     models = tuple(dict.fromkeys(u.model for u in state.usage if u.model))
+    status = _STATUS.get(state.status, "Not finished")
+    if state.status == Status.COMPLETED and any(
+        (seen.get(r.call.id) or {}).get("status") == "partial" for r in state.tool_calls
+    ):  # The model may have called it done; the record says otherwise.
+        status = "Finished, but a change was only partly done"
     return Receipt(
-        status=_STATUS.get(state.status, "Not finished"),
+        status=status,
         done=tuple(done),
         looked=f"Looked at {looked} thing{'' if looked == 1 else 's'}, "
         + (f"made {len(done)} change{'s' * (len(done) != 1)}" if done else "changed nothing"),

@@ -49,6 +49,7 @@ class RawNode:
     actions: tuple[str, ...]  # subset of ACTIONS, from the Is*PatternAvailable properties
     states: tuple[str, ...]  # "on", "off", "mixed", "expanded", "collapsed", "selected", "value 3"
     popup: bool = False  # In an open menu: it can be pressed, but nobody knows where it is.
+    text: str = ""  # The start of what a paragraph, a field or a sheet holds. Never a password.
 
 
 @dataclass(frozen=True)

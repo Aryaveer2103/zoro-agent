@@ -14,7 +14,7 @@ from pydantic import Field, JsonValue, ValidationError
 from zoro.agent import done
 from zoro.agent.context import DEFAULT_MAX_INPUT_BYTES, ContextBudgetError, build_request
 from zoro.agent.decisions import Finish, NextAction, Plan, Stop, UseTool
-from zoro.agent.offer import MORE, OfferedRegistry
+from zoro.agent.offer import MORE, OfferedRegistry, window_for
 from zoro.agent.repeats import MAX_DECLINES, RepeatGuard
 from zoro.agent.showing import HOW_TO_SHOW, acts, only_showing
 from zoro.agent.state import (
@@ -29,6 +29,7 @@ from zoro.agent.state import (
 from zoro.contracts import Failure, JsonObject, Model, Picture, exception_chain
 from zoro.intelligence.generative.base import GenerativeModelProvider, ProviderError
 from zoro.intelligence.generative.writing import FIRST_STEP
+from zoro.online import LOST
 from zoro.persona.instruction import DEFAULT_INSTRUCTION
 from zoro.policy.approvals import (
     ApprovalDecision,
@@ -88,6 +89,7 @@ UNSUPPORTED_EVIDENCE_FEEDBACK = {
         "Send finish again with those, or with an empty list: the answer is then unverified."
     ),
 }
+_APP_ITERATIONS = 24
 _MAX_OUTPUT_REPAIRS = 4  # In a whole run; two rejected outputs in a row still end it.
 # D104: the fixed words recorded for a refused approval, by who refused. Only the person's own
 # "no" is a human denial; the control flow is the same for every entry.
@@ -168,6 +170,7 @@ class AgentRuntime:
         self.config = config or RuntimeConfig()
         self.approval = approval
         self.signed_in = signed_in  # Whether pages can be private by now (D157, D170).
+        self.reconnect: Callable[[], Awaitable[bool]] | None = None  # D211: see online.py.
         self.checkpoint = checkpoint  # D21: the shell's take over waits here.
         self.taken_over = taken_over  # Only asks whether it would: waiting has effects.
         # D130: the eval harness paces here. Held outside the deadline like human time, but
@@ -189,7 +192,9 @@ class AgentRuntime:
         deadline = asyncio.timeout(self.config.timeout_seconds)
         try:
             async with deadline:
-                await self._loop(state, deadline)
+                await self._look_first(state, deadline)
+                if not _over(state):
+                    await self._loop(state, deadline)
         except TimeoutError:
             if deadline.expired():
                 self._fail(state, "timeout", "Run deadline exceeded", Status.TIMED_OUT)
@@ -218,6 +223,40 @@ class AgentRuntime:
             )
         return state
 
+    async def _look_first(self, state: AgentState, deadline: asyncio.Timeout) -> None:
+        """D206: a goal about an open window starts with that window, not with three questions.
+        Reading an allowed window needs no card, and it goes through the same checks as always.
+        Only windows that the goal itself points to are read."""
+        tools = self.tools
+        if (
+            not isinstance(tools, OfferedRegistry)
+            or state.observations
+            and any(o.tool.startswith("desktop.") for o in state.observations)
+        ):
+            return
+        names = {s.name for s in tools.all}
+        if not {"desktop.list_windows", "desktop.observe"} <= names:
+            return
+        call = ToolCall(name="desktop.list_windows", arguments={})
+        try:
+            listed = (await tools.prepare(call).execute()).model_dump(mode="json")
+        except ToolError:
+            return  # The model learns it when it asks itself.
+        allowed = [w for w in listed["windows"] if w["allowed"]]
+        window = window_for(state.goal, allowed, "desktop" in tools.open and not tools.small)
+        if window is None:
+            return
+        tools.show("desktop")
+        arguments: JsonObject = {"window_id": window["id"]}
+        await self._act(state, ToolCall(name="desktop.observe", arguments=arguments), deadline)
+
+    def _most(self) -> int:
+        """Work in an app takes more, smaller steps than work with files."""
+        chosen = self.config.max_iterations
+        app = isinstance(self.tools, OfferedRegistry) and "desktop" in self.tools.open
+        default = RuntimeConfig.model_fields["max_iterations"].default
+        return _APP_ITERATIONS if app and chosen == default else chosen
+
     async def _loop(self, state: AgentState, deadline: asyncio.Timeout) -> None:
         consecutive_failures = 0
         tools, traits, offered = self._catalog(), self._traits(), 0
@@ -228,11 +267,13 @@ class AgentRuntime:
         output_feedback: dict[str, str] | None = None
         output_rejections = 0  # In a row.
         output_repairs = 0  # In the run.
-        for iteration in range(1, self.config.max_iterations + 1):
+        iteration = lost = 0
+        while iteration < (most := self._most()):
+            iteration += 1
             state.iteration = iteration
             if isinstance(self.tools, OfferedRegistry) and self.tools.changes != offered:
                 tools, offered = self._catalog(), self.tools.changes
-            if final_turn is None and iteration == self.config.max_iterations:
+            if final_turn is None and iteration == most:
                 final_turn = _ITERATION_LIMIT_TURN
             if self.checkpoint is not None:
                 await self._held(state, deadline, self.checkpoint, "human_wait_ms")
@@ -244,7 +285,7 @@ class AgentRuntime:
                     instructions=BASE_INSTRUCTION + self.config.persona,
                     tools=tools if final_turn is None else [],
                     iteration=iteration,
-                    max_iterations=self.config.max_iterations,
+                    max_iterations=most,
                     available_evidence_call_ids=self._available_evidence_ids(state),
                     finish_feedback=finish_feedback,
                     max_input_bytes=self.config.max_input_bytes,
@@ -283,6 +324,14 @@ class AgentRuntime:
                     if isinstance(exc, ProviderError)
                     else "Model output violated the action schema"
                 )
+                if code in LOST and self.reconnect is not None and lost < 3:
+                    await first.over()
+                    lost += 1
+                    if await self._network_back(
+                        state, deadline
+                    ):  # The same question again: asking a model changes nothing.
+                        iteration -= 1
+                        continue
                 output_rejections += 1
                 output_repairs += 1
                 if (
@@ -330,12 +379,12 @@ class AgentRuntime:
                 rejected = self._finish_problem(state, decision)
                 if rejected is not None:
                     finish_feedback = rejected
-                    if state.finish_attempts >= 2 or iteration == self.config.max_iterations:
+                    if state.finish_attempts >= 2 or iteration == most:
                         self._fail(state, rejected["code"], rejected["message"])
                         return
                     continue
                 doubt = await self._doubt(state)
-                if doubt is not None and iteration < self.config.max_iterations:
+                if doubt is not None and iteration < most:
                     state.finish_attempts -= 1  # The answer was not wrong; it was too early.
                     finish_feedback = doubt
                     continue
@@ -460,6 +509,18 @@ class AgentRuntime:
         finally:
             setattr(state, field, getattr(state, field) + (perf_counter() - paused) * 1000)
             deadline.reschedule(asyncio.get_running_loop().time() + remaining)
+
+    async def _network_back(self, state: AgentState, deadline: asyncio.Timeout) -> bool:
+        """D211: the wait is the person's to see and to stop, and no time of the task."""
+        reconnect, came = self.reconnect, [False]
+        if reconnect is None:
+            return False
+
+        async def wait() -> None:
+            came[0] = await reconnect()
+
+        await self._held(state, deadline, wait, "human_wait_ms")
+        return came[0]
 
     async def _doubt(self, state: AgentState) -> dict[str, str] | None:
         """D183: before "done", code looks once for something that speaks against it."""
@@ -758,6 +819,10 @@ class AgentRuntime:
     def _fail(state: AgentState, code: str, message: str, status: Status = Status.FAILED) -> None:
         state.failures.append(Failure(code=code, message=message))
         state.transition(status)
+
+
+def _over(state: AgentState) -> bool:
+    return state.status != Status.RUNNING
 
 
 class _FirstStep:

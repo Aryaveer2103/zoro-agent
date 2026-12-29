@@ -161,6 +161,7 @@ _KINDS: dict[str, _Kind] = {
             ("Project", True),
             ("Folder it may read", True),
             ("Only when this page changes", True),
+            ("Uses", False),
             ("What happens", False),
         ),
     ),

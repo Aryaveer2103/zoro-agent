@@ -49,6 +49,7 @@ MAX_BYTES = 256 * 1024
 MAX_RECORDS = 400
 MAX_ARGS_BYTES = 64 * 1024
 GOAL_CHARS = 500
+WHOLE_GOAL = 20_000  # What a continued task works on; the short one is only shown.
 _EVENTS = frozenset(
     {
         "begin",
@@ -116,6 +117,7 @@ class RunView:
     actions: tuple[ActionView, ...] = ()
     damaged: str | None = None
     torn: bool = False
+    whole: str = ""  # The goal as it was given, without secrets; empty when it was too long.
 
     @property
     def attention(self) -> bool:
@@ -254,6 +256,7 @@ def fold(records: list[dict[str, Any]], torn: bool = False) -> RunView:
         resumed=resumed,
         actions=views,
         torn=torn,
+        whole=whole if isinstance(whole := head.get("whole"), str) else "",
     )
 
 
@@ -403,7 +406,10 @@ class ActionJournal:
         self, state: AgentState, *, origin: str = "task", project_id: str | None = None
     ) -> "RunJournal":
         goal = privacy.clip(privacy.redact(privacy.one_line(state.goal))[0], GOAL_CHARS)
-        return RunJournal(self, state.task_id, state.task_id, goal, project_id, origin)
+        run = RunJournal(self, state.task_id, state.task_id, goal, project_id, origin)
+        whole = privacy.redact(state.goal)[0]
+        run.whole = whole if len(whole) <= WHOLE_GOAL else ""
+        return run
 
     async def resume_run(self, run_id: str, state: AgentState) -> "RunJournal":
         """Append to an unfinished task's own file; the new run proposes its steps again."""
@@ -529,6 +535,7 @@ class RunJournal:
         self.task_id = task_id
         self._goal, self._project, self._origin = goal, project_id, origin
         self._begun = begun
+        self.whole = ""
         self._broken: BaseException | None = None
         self._expected: str | None = None
         self.links: dict[str, str] = {}  # call ID -> the recorded step it re-prepares
@@ -608,6 +615,7 @@ class RunJournal:
                 "t": _stamp(),
                 "run": self.file_id,
                 "goal": self._goal,
+                "whole": self.whole,
                 "project": self._project,
                 "origin": self._origin,
                 "v": 1,

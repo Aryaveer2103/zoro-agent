@@ -15,7 +15,7 @@ MAX_TEXT = 2000
 class Report(Model):
     at: str
     name: str
-    status: str  # done | unchanged | failed | refused | limit
+    status: str  # done | unchanged | failed | refused | limit | paused | missed
     text: str = ""
     waiting: int = 0
     tokens: int = 0

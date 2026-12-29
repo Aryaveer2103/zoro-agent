@@ -54,6 +54,7 @@ class _Client:
         self.globals: dict[str, int] = {}
         self.versions: dict[str, int] = {}
         self.latest: dict[int, int] = {}  # The kind of the last event of each object.
+        self.many: dict[tuple[int, int], int] = {}  # How often each kind came.
         self._screens: list[int] = []
         self.seen: dict[tuple[int, int], bytes] = {}  # The last event of each kind.
         try:
@@ -123,6 +124,7 @@ class _Client:
             else:
                 self.seen[target, opcode] = body
                 self.latest[target] = opcode
+                self.many[target, opcode] = self.many.get((target, opcode), 0) + 1
 
     def _next(self) -> tuple[int, int, bytes]:
         def need(size: int) -> None:
@@ -144,11 +146,12 @@ def _now() -> int:
     return int(time.monotonic() * 1000) & 0xFFFFFFFF
 
 
-class _Mouse:
-    """A virtual pointer that never goes on when it is not where it should be."""
+class Mouse:
+    """A virtual pointer that never goes on when it is not where it should be. It stays, because an
+    app needs a moment to learn that a new one exists (D204)."""
 
     def __init__(self, layout: Rect, at: Callable[[], tuple[int, int] | None]):
-        self._layout, self._at = layout, at
+        self.layout, self._at, self._new = layout, at, True
         self._client = _Client()
         try:
             manager = self._client.bind(_POINTERS, "virtual pointer to click with", 2)
@@ -158,10 +161,7 @@ class _Mouse:
             self._client.close()
             raise
 
-    def __enter__(self) -> "_Mouse":
-        return self
-
-    def __exit__(self, *_: object) -> None:
+    def close(self) -> None:
         self._client.close()  # Leaving takes the pointer away again.
 
     def _send(self, *messages: bytes) -> None:
@@ -169,7 +169,7 @@ class _Mouse:
         self._client.roundtrip()
 
     def move(self, x: int, y: int) -> None:
-        left, top, right, bottom = self._layout
+        left, top, right, bottom = self.layout
         size = (right - left, bottom - top)
         self._send(_message(self._pointer, 1, _now(), x - left, y - top, *size))
 
@@ -179,8 +179,10 @@ class _Mouse:
         # Without a mouse in the seat, apps learn only now that a pointer exists. Hyprland then
         # says that it is at (-1, -1) and stays silent until it moves: a click would be lost and
         # still be reported as done. One pixel aside and back tells the app the real place.
-        time.sleep(_SETTLE_S)
-        self.move(x - 1 if x > self._layout[0] else x + 1, y)
+        if self._new:
+            time.sleep(_SETTLE_S)
+            self._new = False
+        self.move(x - 1 if x > self.layout[0] else x + 1, y)
         self.move(x, y)
         self.check(x, y)
 
@@ -214,84 +216,73 @@ def _inside(layout: Rect, *points: tuple[int, int]) -> None:
 
 
 def click(
+    mouse: Mouse,
     x: int,
     y: int,
-    layout: Rect,
-    at: Where,
     still: Callable[[], bool],
     button: str = "left",
     times: int = 1,
 ) -> None:
     """Move to (x, y) of the whole layout, look once more, then press and release."""
-    _inside(layout, (x, y))
+    _inside(mouse.layout, (x, y))
     try:
-        with _Mouse(layout, at) as mouse:
-            mouse.go(x, y)
-            if not still():
-                raise DesktopError("desktop_occluded", "Something came in front of it")
-            for _ in range(times):
-                mouse.button(button, True)
-                mouse.button(button, False)
-            time.sleep(_SETTLE_S)
+        mouse.go(x, y)
+        if not still():
+            raise DesktopError("desktop_occluded", "Something came in front of it")
+        for _ in range(times):
+            mouse.button(button, True)
+            mouse.button(button, False)
     except OSError:
         raise DesktopError("desktop_action_failed", "The click could not be sent") from None
 
 
 def scroll(
-    x: int, y: int, layout: Rect, at: Where, still: Callable[[], bool], across: int, notches: int
+    mouse: Mouse, x: int, y: int, still: Callable[[], bool], across: int, notches: int
 ) -> None:
-    _inside(layout, (x, y))
+    _inside(mouse.layout, (x, y))
     try:
-        with _Mouse(layout, at) as mouse:
-            mouse.go(x, y)
-            if not still():
-                raise DesktopError("desktop_occluded", "Something came in front of it")
-            for _ in range(abs(notches)):
-                mouse.check(x, y)
-                mouse.wheel(across, 1 if notches > 0 else -1)
-                time.sleep(_STEP_S)
-            time.sleep(_SETTLE_S)
+        mouse.go(x, y)
+        if not still():
+            raise DesktopError("desktop_occluded", "Something came in front of it")
+        for _ in range(abs(notches)):
+            mouse.check(x, y)
+            mouse.wheel(across, 1 if notches > 0 else -1)
+            time.sleep(_STEP_S)
     except OSError:
         raise DesktopError("desktop_action_failed", "Scrolling could not be sent") from None
 
 
 def drag(
-    start: tuple[int, int],
-    end: tuple[int, int],
-    layout: Rect,
-    at: Where,
-    still: Callable[[], bool],
+    mouse: Mouse, start: tuple[int, int], end: tuple[int, int], still: Callable[[], bool]
 ) -> None:
     """Hold, move in small steps, let go. If the person takes the mouse, it goes back to where it
     began and lets go there, so nothing lands in a wrong place."""
-    _inside(layout, start, end)
+    _inside(mouse.layout, start, end)
     far = max(abs(end[0] - start[0]), abs(end[1] - start[1]))
     steps = min(100, max(20, far // 10))
     try:
-        with _Mouse(layout, at) as mouse:
-            mouse.go(*start)
-            if not still():
-                raise DesktopError("desktop_occluded", "Something came in front of it")
-            mouse.button("left", True)
-            place = start
-            try:
-                time.sleep(_SETTLE_S)
-                for n in range(1, steps + 1):
-                    mouse.check(*place)
-                    place = (
-                        start[0] + round((end[0] - start[0]) * n / steps),
-                        start[1] + round((end[1] - start[1]) * n / steps),
-                    )
-                    mouse.move(*place)
-                    time.sleep(_STEP_S)
-                time.sleep(_SETTLE_S)
-                mouse.check(*end)
-            except BaseException:
-                mouse.move(*start)
-                raise
-            finally:
-                mouse.button("left", False)
+        mouse.go(*start)
+        if not still():
+            raise DesktopError("desktop_occluded", "Something came in front of it")
+        mouse.button("left", True)
+        place = start
+        try:
+            time.sleep(_SETTLE_S)  # An app takes a quick pull for a click.
+            for n in range(1, steps + 1):
+                mouse.check(*place)
+                place = (
+                    start[0] + round((end[0] - start[0]) * n / steps),
+                    start[1] + round((end[1] - start[1]) * n / steps),
+                )
+                mouse.move(*place)
+                time.sleep(_STEP_S)
             time.sleep(_SETTLE_S)
+            mouse.check(*end)
+        except BaseException:
+            mouse.move(*start)
+            raise
+        finally:
+            mouse.button("left", False)
     except OSError:
         raise DesktopError("desktop_action_failed", "Dragging could not be finished") from None
 
@@ -301,6 +292,7 @@ class Person:
     never which key. Zoro's own input counts too, for as long as `QUIET_S`."""
 
     QUIET_S = 0.4
+    SHORT_S = 0.12
 
     def __init__(self) -> None:
         self._client = _Client()
@@ -310,23 +302,31 @@ class Person:
             self._note = self._client.new_id()
             # The second one also ends while a video keeps the screen awake.
             kind = 2 if self._client.versions[_IDLE] >= 2 else 1
-            quiet = int(self.QUIET_S * 1000)
-            self._client.send(_message(manager, kind, self._note, quiet, seat))
+            self._short = self._client.new_id()  # Right after Zoro's own input.
+            for note, seconds in ((self._note, self.QUIET_S), (self._short, self.SHORT_S)):
+                self._client.send(_message(manager, kind, note, int(seconds * 1000), seat))
             self._client.roundtrip()
         except BaseException:
             self._client.close()
             raise
 
-    def quiet(self, seconds: float) -> bool:
-        """Wait until nobody has touched anything for a moment, at most `seconds`."""
+    def quiet(self, seconds: float, after_own: bool = False) -> bool:
+        """Wait until nobody has touched anything for a moment, at most `seconds`. `after_own`:
+        Zoro itself has just used the mouse or the keyboard, so a shorter moment is enough."""
         end = time.monotonic() + seconds
+        note = self._short if after_own else self._note
         while True:
             self._client.roundtrip()
-            if self._client.latest.get(self._note) == 0:
+            if self._client.latest.get(note) == 0:
                 return True
             if time.monotonic() >= end:
                 return False
-            time.sleep(0.03)
+            time.sleep(0.01)
+
+    def began(self) -> int:
+        """How often somebody began to use the mouse or the keyboard after a quiet moment."""
+        self._client.roundtrip()
+        return self._client.many.get((self._short, 1), 0)
 
     def close(self) -> None:
         self._client.close()
@@ -342,6 +342,43 @@ def symbol(character: str) -> str:
     return f"U{ord(character):04X}"
 
 
+# The keys of a common keyboard: their numbers, and what they give alone and with Shift.
+_ROWS = {
+    1: ("Escape", ""), 14: ("BackSpace", ""), 15: ("Tab", ""), 28: ("Return", ""),
+    57: ("space", ""), 102: ("Home", ""), 103: ("Up", ""), 104: ("Prior", ""), 105: ("Left", ""),
+    106: ("Right", ""), 107: ("End", ""), 108: ("Down", ""), 109: ("Next", ""), 111: ("Delete", ""),
+    87: ("F11", ""), 88: ("F12", ""), **{58 + n: (f"F{n}", "") for n in range(1, 11)},
+    43: ("\\", "|"), 41: ("`", "~"), 12: ("-", "_"), 13: ("=", "+"), 26: ("[", "{"),
+    27: ("]", "}"), 39: (";", ":"), 40: ("'", '"'), 51: (",", "<"), 52: (".", ">"), 53: ("/", "?"),
+    **{n + 2: pair for n, pair in enumerate(zip("1234567890", "!@#$%^&*()", strict=True))},
+    **{n + 16: (c, c.upper()) for n, c in enumerate("qwertyuiop")},
+    **{n + 30: (c, c.upper()) for n, c in enumerate("asdfghjkl")},
+    **{n + 44: (c, c.upper()) for n, c in enumerate("zxcvbnm")},
+}  # fmt: skip
+_MODIFIERS = {"SHIFT": (42, 1), "CTRL": (29, 4)}
+
+
+def _codes() -> dict[str, tuple[int, str]]:
+    """The name of each key as `symbol` gives it, to its number and the modifier it needs."""
+    found: dict[str, tuple[int, str]] = {}
+    for code, (plain, shifted) in _ROWS.items():
+        found[plain if len(plain) > 1 else symbol(plain)] = (code, "")
+        if shifted:
+            found[symbol(shifted)] = (code, "SHIFT")
+    return found
+
+
+_CODES = _codes()
+_COMMON = (
+    b"xkb_keymap {\n"
+    b'xkb_keycodes { include "evdev+aliases(qwerty)" };\n'
+    b'xkb_types { include "complete" };\n'
+    b'xkb_compat { include "complete" };\n'
+    b'xkb_symbols { include "pc+us+inet(evdev)" };\n'
+    b"};\n"
+) + b"\0"
+
+
 def keymap(symbols: list[str]) -> bytes:
     codes = "".join(f"<K{i}> = {i + 8};\n" for i in range(1, len(symbols) + 1))
     keys = "".join(f"key <K{i}> {{[ {name} ]}};\n" for i, name in enumerate(symbols, start=1))
@@ -355,39 +392,92 @@ def keymap(symbols: list[str]) -> bytes:
     ).encode() + b"\0"
 
 
-def type_keys(symbols: list[str], may_go_on: Callable[[], bool]) -> None:
-    """Press each key once. `may_go_on` is asked first and after every named key, because Enter or
-    Tab can move the focus somewhere else."""
-    distinct = list(dict.fromkeys(symbols))
-    content = keymap(distinct)
-    client, typed = _Client(), 0
-    try:
-        manager = client.bind(_KEYBOARDS, "virtual keyboard to type with")
-        seat = client.bind("wl_seat", "input seat")
-        keyboard = client.new_id()
-        client.send(_message(manager, 0, seat, keyboard))
+class Keyboard:
+    """A virtual keyboard that stays, so that the app already knows it when the first key comes
+    (D204). It is a common US keyboard; only a text with other characters brings its own keymap."""
+
+    def __init__(self) -> None:
+        self._client, self._map, self._new = _Client(), b"", True
+        try:
+            manager = self._client.bind(_KEYBOARDS, "virtual keyboard to type with")
+            seat = self._client.bind("wl_seat", "input seat")
+            self._keyboard = self._client.new_id()
+            self._client.send(_message(manager, 0, seat, self._keyboard))
+        except BaseException:
+            self._client.close()
+            raise
+
+    def close(self) -> None:
+        self._client.close()
+
+    def _use(self, content: bytes) -> None:
+        if content == self._map:
+            return
         # The file descriptor itself travels beside the message, not in it.
-        client.send_file(_message(keyboard, 0, 1, len(content)), content)
-        client.send(_message(keyboard, 2, 0, 0, 0, 0))
-        client.roundtrip()
-        time.sleep(_SETTLE_S)  # The app must learn the keymap, or it drops the first key.
-        check = True
-        for name in symbols:
-            if check and not may_go_on():
-                part = "; only part of the keys was typed" if typed else ""
-                raise DesktopError("desktop_focus_refused", f"The focus moved{part}")
-            code = distinct.index(name) + 1
-            for pressed in (1, 0):
-                client.send(_message(keyboard, 1, _now(), code, pressed))
-                client.roundtrip()
-            typed += 1
-            check = not name.startswith("U") or name == "Up"
-            if check:
-                time.sleep(_KEY_SETTLE_S)
-        time.sleep(_SETTLE_S)
-    except OSError:
-        raise DesktopError(
-            "desktop_action_failed", "Typing failed; part of the keys may be typed"
-        ) from None
-    finally:
-        client.close()
+        self._client.send_file(_message(self._keyboard, 0, 1, len(content)), content)
+        self._client.send(_message(self._keyboard, 2, 0, 0, 0, 0))
+        self._client.roundtrip()
+        self._map = content
+
+    def ready(self) -> None:
+        self._use(_COMMON)
+
+    def _hold(self, *names: str) -> None:
+        mask = sum(_MODIFIERS[n][1] for n in names)
+        self._client.send(_message(self._keyboard, 2, mask, 0, 0, 0))
+
+    def _key(self, code: int, *mods: str) -> None:
+        for name in mods:
+            self._client.send(_message(self._keyboard, 1, _now(), _MODIFIERS[name][0], 1))
+        if mods:
+            self._hold(*mods)
+        for pressed in (1, 0):
+            self._client.send(_message(self._keyboard, 1, _now(), code, pressed))
+        for name in reversed(mods):
+            self._client.send(_message(self._keyboard, 1, _now(), _MODIFIERS[name][0], 0))
+        if mods:
+            self._hold()
+        self._client.roundtrip()
+
+    def type(
+        self,
+        symbols: list[str],
+        may_go_on: Callable[[], bool],
+        stop: Callable[[], bool] = lambda: False,
+    ) -> None:
+        """Press each key once. `may_go_on` is asked first and after every named key and shortcut,
+        because Enter or Tab can move the focus somewhere else."""
+        common = all(n in _CODES or "+" in n for n in symbols)
+        plain = list(dict.fromkeys(n for n in symbols if "+" not in n))
+        typed = 0
+        try:
+            self._use(_COMMON if common else keymap(plain))
+            if self._new:
+                time.sleep(_SETTLE_S)  # The app must learn the keyboard, or it drops the first key.
+                self._new = False
+            check = True
+            for name in symbols:
+                if stop():
+                    part = "Part of the keys was typed" if typed else "Nothing was typed"
+                    raise DesktopError("desktop_stopped", f"You stopped it. {part}")
+                if check and not may_go_on():
+                    part = "; only part of the keys was typed" if typed else ""
+                    raise DesktopError("desktop_focus_refused", f"The focus moved{part}")
+                if "+" in name:
+                    *mods, key = name.split("+")
+                    self._use(_COMMON)
+                    self._key(_CODES[key if len(key) > 1 else symbol(key)][0], *mods)
+                elif common:
+                    code, shift = _CODES[name]
+                    self._key(code, *([shift] if shift else []))
+                else:
+                    self._use(keymap(plain))
+                    self._key(plain.index(name) + 1)
+                typed += 1
+                check = not name.startswith("U") or name == "Up"
+                if check:
+                    time.sleep(_KEY_SETTLE_S)
+        except OSError:
+            raise DesktopError(
+                "desktop_action_failed", "Typing failed; part of the keys may be typed"
+            ) from None

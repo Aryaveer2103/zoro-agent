@@ -3,6 +3,22 @@
 The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## 1.0.0-alpha.6 (2026-12-30)
+
+- Real apps: more tasks in LibreOffice, GIMP, Obsidian and Files are finished, with fewer steps.
+- Acting in an app is about five times faster in large windows. Zoro reads again only what the app reports as changed.
+- Steps in an app can become a learned shortcut, and then run without a model. Changes still ask.
+- Pictures: a small overview first, then only the part that matters, sharp. Zoro finds, zooms and finds again before it clicks.
+- When the connection is lost, Zoro waits and goes on. After a crash it offers to continue, and starts nothing by itself.
+- When something else changes during a task, Zoro stops and offers to take its own work back.
+- Routines say how much disk, which sources and how many tokens they use, and report runs that were missed.
+- In a window behind yours Zoro opens no menus and sends no menu keys, because they would take your keyboard.
+- An action without a visible effect is not repeated.
+- Keys that would press a payment button are refused, like the button itself.
+- A folder is listed whole, up to 100 entries at a time instead of 10.
+- `zoro demo` keeps its undo apart from yours, and a partial undo is shown as a failure.
+- The Team screen is gone: several readers were slower than one agent when measured.
+
 ## 1.0.0-alpha.5 (2026-12-30)
 
 - Apps on your desktop: scroll, right-click, double-click, drag, sliders and open menus, each with a question.

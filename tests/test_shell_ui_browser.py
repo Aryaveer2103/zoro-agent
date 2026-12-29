@@ -153,10 +153,10 @@ def test_palette_has_no_approve_or_deny_action(page):
 def test_slash_menu_and_history(page):
     set_view(page, base_view())
     page.click("#command")
-    page.keyboard.type("/te")
+    page.keyboard.type("/rou")
     assert page.is_visible("#slash-menu")
     page.keyboard.press("Enter")
-    assert page.get_attribute("#tab-knights", "aria-selected") == "true"
+    assert page.get_attribute("#tab-autonomy", "aria-selected") == "true"
     page.click("#tab-chat")
     page.fill("#command", "first message")
     page.press("#command", "Enter")

@@ -67,6 +67,7 @@ def task(**changes):
 def knights(available=True, running=False, task_view=None):
     return {
         "available": available,
+        "ready": available,
         "note": "Helpers are off." if available else "Helpers aren't available in this window",
         "running": running,
         "task": task_view,
@@ -105,13 +106,22 @@ def page(browser):
 @pytest.fixture
 def window(page):
     open_page(page)
+    mine(page, knights())
     page.keyboard.press("Control+4")
     page.wait_for_selector("#view-knights:not([hidden])")
     return page
 
 
-def test_the_tab_is_there_and_ctrl_7_opens_it(page):
+def test_there_is_no_team_where_it_cannot_work(page):
     open_page(page)
+    assert not page.locator("#tab-knights").is_visible()
+    page.keyboard.press("Control+4")
+    assert page.locator("#view-chat").is_visible()
+
+
+def test_the_tab_is_there_and_ctrl_4_opens_it(page):
+    open_page(page)
+    mine(page, knights())
     assert page.locator("#tab-knights").inner_text() == "Team"
     page.keyboard.press("Control+4")
     assert page.locator("#view-knights").is_visible()

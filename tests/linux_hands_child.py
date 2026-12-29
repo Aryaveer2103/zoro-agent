@@ -130,7 +130,10 @@ async def shown(h):
     early = showing.done()
     outline = await asyncio.to_thread(lambda: desk.ask("j/layers").count("zoro-outline"))
     middle = (where[0] + where[2]) // 2, (where[1] + where[3]) // 2
-    await asyncio.to_thread(wayland.click, *middle, (0, 0, 1280, 800), lambda: None, lambda: True)
+    mouse = wayland.Mouse((0, 0, 1280, 800), lambda: None)
+    await asyncio.to_thread(wayland.click, mouse, *middle, lambda: True)
+    await asyncio.sleep(0.1)
+    mouse.close()
     result = await showing
     left = await asyncio.to_thread(lambda: desk.ask("j/layers").count("zoro-outline"))
     return {**result, "early": early, "outline": [outline, left]}
@@ -143,7 +146,8 @@ async def chart(h):
 
 async def canvas(h):
     look = await h.call("look")
-    zoom = await h.call("zoom", x=135, y=150)
+    scale = look["width"] / 1280  # The window fills the screen; the overview is smaller.
+    zoom = await h.call("zoom", x=round(135 * scale), y=round(150 * scale))
     spot = {"picture": zoom["picture_id"], "x": zoom["width"] // 2, "y": zoom["height"] // 2}
     click = await h.call("click_at", **spot, what="the Start button", sure=True)
     return look, zoom, click

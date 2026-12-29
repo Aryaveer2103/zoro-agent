@@ -18,6 +18,7 @@ from zoro.autonomy.resume import (
     resume_config,
     resume_goal,
 )
+from zoro.intelligence.generative.base import Generation, ProviderError
 from zoro.policy.approvals import ApprovalDecision
 from zoro.session import Session, run_goal
 from zoro.tools.browser.tools import register_browser_tools
@@ -260,4 +261,100 @@ async def test_a_resume_that_stops_keeps_what_is_still_open(tmp_path):
     await resume(tmp_path, store, world2.registry(), approvals)
     assert world2.effects == ["b.txt"]
     assert not (tmp_path / "actions" / f"{RUN}.jsonl").exists()
+    await store.close()
+
+
+# The task goes on after a crash or a lost network (D211).
+
+
+class Goes:
+    """The person's own model, which gets the rest of the task."""
+
+    def __init__(self, *moves):
+        self.moves, self.seen = list(moves), []
+
+    async def generate(self, request):
+        self.seen.append(request.context["observations"])
+        move = self.moves.pop(0)
+        if isinstance(move, Exception):
+            raise move
+        return Generation(data=move)
+
+
+def finish(words="All done."):
+    return {"kind": "finish", "result": words, "evidence_call_ids": []}
+
+
+def create(path):
+    call = {"name": "workspace.create", "arguments": {"path": path, "content": "x"}}
+    return {"kind": "tool", "call": call}
+
+
+async def goes_on(tmp_path, store, registry, approvals, model):
+    view = await store.load(RUN)
+    tools = {s.name for s in registry.specs()}
+    provider = ResumeProvider(view, plan_resume(view, tools, True), tools, hand_over=True)
+    told = []
+    session = Session(RuntimeConfig(), tmp_path / "artifacts", model, registry, None, None)
+    session.first = (provider, resume_config(3, session.config), told.append)
+    state = AgentState(goal=view.goal)
+    handle = ResumeHandle(RUN, provider, view)
+    await run_goal(session, state, approvals, journal=store, resume=handle)
+    return state, told
+
+
+async def test_the_model_does_the_rest_and_knows_what_is_done(tmp_path):
+    records = [*step("a1", "done", "one.txt"), *step("a2", "pending", "two.txt")]
+    store = seed(tmp_path, records)
+    world, approvals, model = World(), Approvals(), Goes(create("three.txt"), finish())
+    state, told = await goes_on(tmp_path, store, world.registry(), approvals, model)
+    assert state.status == Status.COMPLETED and state.final_result == "All done."
+    assert world.effects == ["two.txt", "three.txt"] and len(approvals.asked) == 2
+    before = next(o["data"] for o in model.seen[0] if o["tool"] == "task.before")
+    assert len(before["done"]) == 2 and before["still_open"] == [] and told
+    assert not (tmp_path / "actions" / f"{RUN}.jsonl").exists()
+    await store.close()
+
+
+async def test_a_task_without_an_open_step_goes_on_too_and_a_no_ends_it(tmp_path):
+    store = seed(tmp_path, step("a1", "done", "one.txt"))
+    world, model = World(), Goes(finish())
+    state, _ = await goes_on(tmp_path, store, world.registry(), Approvals(), model)
+    assert state.status == Status.COMPLETED and world.effects == []
+    await store.close()
+    store = seed(tmp_path / "2", step("a2", "pending", "two.txt"))
+    model = Goes(finish())
+    state, _ = await goes_on(tmp_path / "2", store, world.registry(), Approvals(False), model)
+    assert state.status == Status.FAILED and model.seen == []  # A no is not worked around.
+    await store.close()
+
+
+async def test_a_lost_network_is_waited_for_in_sight_and_the_steps_stay(tmp_path, monkeypatch):
+    from zoro import online
+
+    up = iter([False, False, True])
+    monkeypatch.setattr(online, "online", lambda: next(up, True))
+    monkeypatch.setattr(online.back, "__kwdefaults__", {"longest": 1.0, "every": 0.01})
+    world, said = World(), []
+    lost = ProviderError("provider_unavailable", "The model did not answer")
+    model = Goes(create("one.txt"), lost, finish())
+    session = Session(RuntimeConfig(), tmp_path / "a", model, world.registry(), None, None)
+    session.tell = said.append
+    state = AgentState(goal="g")
+    await run_goal(session, state, Approvals())
+    assert state.status == Status.COMPLETED and world.effects == ["one.txt"]
+    assert "No network" in said[0] and "is back" in said[1]
+
+
+async def test_a_network_that_stays_away_leaves_the_task_among_the_unfinished(tmp_path):
+    store = ActionJournal(tmp_path / "actions")
+    world = World()
+    lost = ProviderError("provider_unavailable", "The model did not answer")
+    session = Session(RuntimeConfig(), tmp_path / "a", Goes(create("one.txt"), lost),
+                      world.registry(), None, None)  # fmt: skip
+    state = AgentState(goal="Make two files")
+    await run_goal(session, state, Approvals(), journal=store)  # There is a network: no waiting.
+    assert state.status == Status.FAILED
+    (left,) = await store.list_unfinished()
+    assert left.goal == "Make two files" and [a.state for a in left.actions] == ["done"]
     await store.close()

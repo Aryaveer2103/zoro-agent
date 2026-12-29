@@ -11,6 +11,7 @@ says no to everything else. The report is artifacts/real-life/NAME/report.json."
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import statistics
@@ -26,6 +27,7 @@ from zoro import approval_view
 from zoro.agent.context import DEFAULT_MAX_INPUT_BYTES
 from zoro.agent.runtime import RuntimeConfig
 from zoro.agent.state import AgentState
+from zoro.contracts import Picture
 from zoro.evals.real_life import APPS, TASKS, Seen, fingerprint
 from zoro.intelligence.generative.base import Generation, GenerationRequest, ProviderError
 from zoro.policy.approvals import ApprovalDecision
@@ -116,6 +118,18 @@ def summary(state, asked):
 # The app tasks: Zoro runs inside the private desktop, the model is asked from outside.
 
 
+def packed(request):
+    """One line. Pictures are left out of every dump, so they are handed over by themselves."""
+    pictures = [[p.media_type, base64.b64encode(p.data).decode()] for p in request.pictures]
+    return json.dumps([request.model_dump(mode="json"), pictures]).encode() + b"\n"
+
+
+def unpacked(line):
+    request, pictures = json.loads(line)
+    seen = [Picture(media_type=kind, data=base64.b64decode(data)) for kind, data in pictures]
+    return GenerationRequest.model_validate({**request, "pictures": seen})
+
+
 class Outside:
     """The model of the parent program, over a socket that only this user can open."""
 
@@ -124,7 +138,7 @@ class Outside:
 
     async def generate(self, request):
         reader, writer = await asyncio.open_unix_connection(self.path, limit=2**26)
-        writer.write(request.model_dump_json().encode() + b"\n")
+        writer.write(packed(request))
         await writer.drain()
         answer = json.loads(await reader.readline())
         writer.close()
@@ -152,7 +166,7 @@ async def app_task(task, folder, model):
     import private_desktop
 
     async def serve(reader, writer):
-        request = GenerationRequest.model_validate_json(await reader.readline())
+        request = unpacked(await reader.readline())
         try:
             answer = (await model.generate(request)).model_dump_json()
         except ProviderError as exc:

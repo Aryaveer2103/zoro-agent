@@ -60,6 +60,43 @@ async def test_a_no_in_the_demo_changes_nothing(tmp_path):
     assert "Nothing was changed" in said[-1] and len(after) == 1
 
 
+@linux
+async def test_the_demo_leaves_nothing_in_the_persons_undo_history(tmp_path, monkeypatch):
+    home, place = tmp_path / "data", tmp_path / "tmp"
+    home.mkdir()
+    place.mkdir()
+    monkeypatch.setenv("XDG_DATA_HOME", str(home))
+    monkeypatch.setenv("LOCALAPPDATA", str(home))
+    assert await demo.demo(lambda _: True, lambda _: None, place) == "undone"
+    assert [p for p in home.rglob("*") if p.is_file()] == []
+
+
+@linux
+@pytest.mark.parametrize("breaks", ["open", "move"])
+async def test_an_unusual_file_system_ends_the_demo_with_a_sentence(tmp_path, monkeypatch, breaks):
+    from zoro.tools.workspace import posix_io, write_capability
+    from zoro.tools.workspace.capability import WorkspaceConfigurationError
+
+    if breaks == "open":
+
+        async def no(_, root):
+            raise WorkspaceConfigurationError("no renameat2")
+
+        monkeypatch.setattr(write_capability.WorkspaceWriteCapability, "open", classmethod(no))
+    else:
+
+        def no_move(*_, **__):
+            raise OSError(22, "Invalid argument")
+
+        monkeypatch.setattr(posix_io.posix, "renameat2", no_move)
+        monkeypatch.setattr(posix_io.os, "link", no_move)
+    said = []
+    assert await demo.demo(lambda _: True, said.append, tmp_path) == "failed"
+    assert "Traceback" not in "".join(said) and "Error" not in said[-1]
+    assert "--in FOLDER" in said[-1] and not any("Taken back" in line for line in said)
+    assert list(tmp_path.iterdir()) == []
+
+
 # The doctor.
 
 

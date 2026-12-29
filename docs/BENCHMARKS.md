@@ -2,10 +2,65 @@
 
 Every script uses a throwaway folder and small websites on your own computer. Each approves changes by
 itself, only there, and counts them. Your model or plan is used, so your limits and prices apply. Success is
-read from the real files and pages, not from what the model says. One laptop, 29 December 2026.
+read from the real files and pages, not from what the model says. One laptop, 29 and 30 December 2026.
 "Not measured" means exactly that. The older numbers are in [RESULTS.md](RESULTS.md).
 
 First: `git clone`, then `uv sync`, `uv run playwright install chromium`, and choose a model in Zoro.
+
+## Alpha.6: sixteen tasks, before and after
+
+Nine tasks in real programs (LibreOffice Writer, Calc and Impress, GIMP, Obsidian, Files, Chromium), four with files, three on websites.
+Two of them run in the background while somebody types a letter in another window. The tasks were fixed before the first change
+to the code. Only the saved file or the state of the page counts.
+
+    python scripts/bench_shared.py mine --model claude-code:claude-sonnet-5-6 --jobs 5
+
+| Who thinks | Right | False done | Calls | Tokens, cached ones too | Median time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Claude Code, Sonnet 5.6, **alpha.5** | 9 of 16 | 0 | 110 | 885,140 | 16.3 s |
+| Claude Code, Sonnet 5.6, **alpha.6** | 16 of 16 | 0 | 81 | 729,925 | 10.6 s |
+| Claude Code, Haiku 5.5, alpha.6 | 13 of 16 | **1** | 80 | 654,898 | 14.4 s |
+| ChatGPT, GPT-6.2 Sol, alpha.6 | 10 of 16 | 0 | 182 | 538,912 | 17.5 s |
+
+- The goals were 13 of 16 (met) and 30% fewer calls and tokens. **The second goal was missed:** 26% fewer calls, 18% fewer
+  tokens. On the nine tasks that both versions solve: 23% and 25%.
+- The programs were known while alpha.6 was built, so new tasks go less well. That is what the next section measures.
+- **ChatGPT got no pictures in that run:** the test script lost them. With the script repaired, the four tasks that need to
+  look were repeated once and all four were right. Its row above is not corrected for that.
+- Haiku's false "done": Obsidian continues a list by itself, so the new line had two boxes, and Haiku did not notice.
+
+### Eight tasks that nobody who built it had seen
+
+Written by somebody else, read only after the code was frozen, and run twice with Sonnet 5.6: **6 of 8 and 6 of 8, 0 false
+done**. Not done, both times: move a slide in the background, and scale a picture in GIMP into a second file. The first one also
+showed a fault: an open menu in a background window took the keyboard. It was repaired after these runs. The task is still not
+done, but the letter stays whole.
+
+### GPT-6.1 Terra on four of the tasks
+
+| Model | Right | Median time | Tokens |
+| --- | ---: | ---: | ---: |
+| Claude Code, Sonnet 5.6 | 4 of 4 | 10.6 s | 260,220 |
+| ChatGPT, GPT-6.1 Terra | 4 of 4 | 18.3 s | 78,978 |
+| Claude Code, Haiku 5.5 | 3 of 4 | 15.6 s | 139,282 |
+
+### The old suites on alpha.6, with Sonnet 5.6
+
+| Suite | alpha.5 | alpha.6 |
+| --- | --- | --- |
+| 15 desktop tasks | 15, 15, 15 | 14, then 15 after a repair |
+| 6 file tasks | 5, 5, 5; again on the same evening 5, 5, 5, 5 | 4, 5, 4, 5; **2 false done** |
+| 27 web tasks | 27 | 27 |
+
+- Desktop: a painted button gave no sign that it had been pressed, so the model pressed it twice. It is now told not to.
+- Files: in one task the file changes after it was read once. In two of nine runs Sonnet did not look again and gave the old value.
+  What Zoro sends for this task is byte for byte the same in both versions, so this is the model's own variation. It is a real
+  mistake all the same.
+
+### Several readers at once
+
+One agent against one that sends three readers, on three tasks: 3 of 3 right both ways, 11.6 s against 15.7 s, and 1.14 times the
+tokens. The goal was 1.5 times faster. **Missed,** so it is switched off.
 
 ## Ten everyday tasks
 
@@ -80,18 +135,19 @@ model saw the old page and had to look again. With a real model a call takes 1 t
 
 Linux with Sway. It starts a private desktop of its own and a window with about 1,500 controls.
 
-    python scripts/bench_large_window.py --runs 8
+    python scripts/bench_large_window.py --runs 20
 
-| Median, ms | alpha.3 | alpha.4 | alpha.5 |
-| --- | --- | --- | --- |
-| Read the window | 465 | 337 | 299 |
-| Type five letters and a key | 1,846 | 767 | 1,705 |
-| Click where there is no button | 707 | 466 | 1,138 |
-| Press a button | 5.6 | 8.9 | 1,039 |
-| Fill a field | 5.0 | 8.9 | 1,056 |
+| Median, ms | alpha.5 | alpha.6 | alpha.6, small window |
+| --- | ---: | ---: | ---: |
+| Read the whole window | 283 | 361 | 24 |
+| Press a button | 972 | 171 | 91 |
+| Fill a field | 974 | 170 | 78 |
+| Type five letters and a key | 1,628 | 203 | 108 |
+| Click with the pointer | 1,098 | 208 | 79 |
 
-Actions take longer since alpha.5 (three runs), and this is meant: Zoro reads the window again until it has settled and
-returns what changed. Before, the model had to ask for that with one more call of 1 to 8 s. This window is an extreme case.
+Each action counts until its effect was read back from the app. The goals were 200 ms in the large window and 100 ms in the small
+one. **Missed:** the pointer click in the large window, typing in both, and reading the whole window, which became slower. The
+slowest single press took 451 ms. This window is an extreme case.
 
 ## Getting ready while you speak
 

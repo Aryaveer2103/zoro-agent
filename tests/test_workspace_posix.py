@@ -307,6 +307,21 @@ async def test_unreadable_directory_is_refused(tree):
         (root / "locked").chmod(0o755)
 
 
+async def test_an_ordinary_folder_is_listed_whole_and_a_large_one_says_it_is_not(tree):
+    """Ten entries were too few: twelve files took two rounds and two questions (D214)."""
+    root, _ = tree
+    for name, many in (("some", 60), ("many", 160)):
+        (root / name).mkdir()
+        for index in range(many):
+            (root / name / f"{index:03}.jpg").write_bytes(b"x")
+    async with grant(root) as cap:
+        some = await invoke(cap, "workspace.list", {"path": "some"})
+        assert len(some.entries) == 60 and some.complete and some.limit_reason is None
+        large = await invoke(cap, "workspace.list", {"path": "many"})
+        assert 60 < len(large.entries) <= 100
+        assert not large.complete and large.limit_reason == "result_limit"
+
+
 async def test_listing_marks_unsafe_names_blocked(tree):
     root, _ = tree
     os.makedirs(os.path.join(os.fsencode(root), b"bad\xffname"))
@@ -326,12 +341,12 @@ async def test_list_is_sorted_bounded_and_visibly_partial(tree):
     root, _ = tree
     child = root / "many"
     child.mkdir()
-    for index in reversed(range(11)):
-        (child / f"{index:02}.txt").write_bytes(b"fact")
+    for index in reversed(range(160)):
+        (child / f"{index:03}.txt").write_bytes(b"fact")
     async with grant(root) as cap:
         result = await invoke(cap, "workspace.list", {"path": "many"})
-        assert [e.path for e in result.entries] == [f"many/{i:02}.txt" for i in range(10)]
-        assert result.scanned_entries == 11
+        shown = [e.path for e in result.entries]
+        assert shown == [f"many/{i:03}.txt" for i in range(len(shown))] and 60 < len(shown) <= 100
         assert not result.complete and result.limit_reason == "result_limit"
 
 

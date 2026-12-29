@@ -4,12 +4,15 @@ import asyncio
 import json
 import threading
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import pytest
 from desktop_fakes import HIGH, OWN_PID, FakeDesktop, FakeHighlighter, node
 from test_shell_core import FakeBrowser, FakeUi
 
 from zoro import approval_view
+from zoro.agent.changes import as_lines
+from zoro.agent.offer import OfferedRegistry
 from zoro.agent.runtime import AgentRuntime, RuntimeConfig
 from zoro.agent.state import AgentState, Status
 from zoro.contracts import Usage
@@ -111,13 +114,20 @@ async def test_catalog_entries_are_small():
     size = len(json.dumps(catalog).encode())
     # Measured and reported; desktop tools exist only when configured. 4200 until alpha.4; the mouse
     # and the list of steps (D192, D193) cost about 500 tokens per call and save whole calls.
-    assert size < 6200, size
+    assert size < 7000, size
+    # What a model is really told in a task: single actions are kinds of steps (D206).
+    async with desktop() as (_, registry, _):
+        told = OfferedRegistry(registry, "Tidy the open window").all
+    names = {s.name for s in told}
+    assert "desktop.steps" in names and "desktop.invoke" not in names
+    size = len(json.dumps([s.model_dump(mode="json", exclude={"result"}) for s in told]).encode())
+    assert size < 3800, size
 
 
 # Observe.
 
 
-async def test_observe_returns_a_bounded_snapshot_without_values_and_on_the_worker_thread():
+async def test_observe_returns_a_bounded_snapshot_and_on_the_worker_thread():
     async with desktop() as (_, registry, fake):
         snapshot = await observe(registry)
     assert snapshot["snapshot"] == "d1"
@@ -140,10 +150,11 @@ async def test_observe_returns_a_bounded_snapshot_without_values_and_on_the_work
         "monitor": 0,
         "depth": 1,
         "actions": ["invoke"],
+        "text": "",
     }
     secret = element(snapshot, "Secret")
     assert "password" in secret["state"]
-    assert all(set(e) == set(button) for e in snapshot["elements"])  # No value field exists.
+    assert all(set(e) == set(button) for e in snapshot["elements"])
     assert snapshot["truncated"] is False and snapshot["truncation"] == []
     assert snapshot["untrusted"] is True
     assert fake.threads == {"zoro-uia"}
@@ -217,6 +228,35 @@ async def test_unknown_integrity_counts_as_elevated():
     assert error.value.code == "desktop_elevated_target"
 
 
+async def test_a_password_is_never_shown_as_text_but_a_paragraph_is():
+    fake = FakeDesktop()
+    page = node((1, 1), "paragraph", "", (0, 0, 9, 9), actions=("value", "text"))
+    secret = node((1, 2), "edit", "Pin", (0, 0, 9, 9), actions=("value",), password=True)
+    fake.trees[10] = [
+        node((1, 0), "window", "W", (0, 0, 9, 9), depth=0),
+        replace(page, text="We meet on\n3 March"),
+        replace(secret, text="hunter2"),
+    ]
+    async with desktop(fake) as (_, registry, _):
+        snapshot = await observe(registry)
+    assert [e["text"] for e in snapshot["elements"]] == ["", "We meet on\n3 March", ""]
+    assert "hunter2" not in json.dumps(snapshot)
+
+
+async def test_content_is_kept_and_toolbars_are_left_out_first():
+    fake = FakeDesktop()
+    bar = [node((1, 1), "toolbar", "Standard", (0, 0, 9, 9))]
+    bar += [node((2, i), "button", f"Tool {i}", (0, 0, 9, 9), depth=2) for i in range(600)]
+    work = [node((3, i), "edit", f"Field {i}", (0, 0, 9, 9), actions=("value",)) for i in range(9)]
+    fake.trees[10] = [node((1, 0), "window", "W", (0, 0, 9, 9), depth=0), *bar, *work]
+    async with desktop(fake) as (_, registry, _):
+        snapshot = await observe(registry)
+        names = {e["name"] for e in snapshot["elements"]}
+        assert {f"Field {i}" for i in range(9)} <= names and snapshot["truncation"] == ["bytes"]
+        found = await observe(registry, find="tool 599")
+        assert [e["name"] for e in found["elements"]] == ["Tool 599"]
+
+
 async def test_node_depth_and_byte_caps_are_reported():
     fake = FakeDesktop()
     fake.trees[10] = [node((1, 0), "window", "W", (0, 0, 9, 9), depth=0)] + [
@@ -224,9 +264,9 @@ async def test_node_depth_and_byte_caps_are_reported():
     ]
     async with desktop(fake) as (_, registry, _):
         snapshot = await observe(registry)
-    # The walk stops at 150 nodes; the 8,000-byte element cap then binds first (~51 here).
-    assert snapshot["nodes_seen"] == 150 and snapshot["truncation"] == ["nodes", "bytes"]
-    assert 40 < len(snapshot["elements"]) < 150
+    # The byte budget counts the short lines that the model reads.
+    assert snapshot["nodes_seen"] == 400 and snapshot["truncation"] == ["bytes"]
+    assert 200 < len(snapshot["elements"]) < 400
 
     fake.trees[10] = [node((1, 0), "window", "W", (0, 0, 9, 9), depth=0)] + [
         node((1, i), "button", "n" * 500, (0, 0, 9, 9)) for i in range(1, 140)
@@ -235,14 +275,14 @@ async def test_node_depth_and_byte_caps_are_reported():
         snapshot = await observe(registry)
     assert snapshot["truncated"] and "bytes" in snapshot["truncation"]
     assert all(len(e["name"]) <= 80 for e in snapshot["elements"])
-    assert len(json.dumps(snapshot["elements"]).encode()) <= 8000
+    assert len("\n".join(as_lines(snapshot)["elements"]).encode()) <= 8000
 
     fake.trees[10] = [node((1, 0), "window", "W", (0, 0, 9, 9), depth=0)] + [
-        node((1, i), "pane", "deep", (0, 0, 9, 9), depth=i) for i in range(1, 20)
+        node((1, i), "pane", "deep", (0, 0, 9, 9), depth=i) for i in range(1, 80)
     ]
     async with desktop(fake) as (_, registry, _):
         snapshot = await observe(registry)
-    assert max(e["depth"] for e in snapshot["elements"]) == 12
+    assert max(e["depth"] for e in snapshot["elements"]) == 60
     assert snapshot["truncation"] == ["depth"]
 
 
@@ -275,7 +315,8 @@ async def test_each_action_uses_its_pattern_and_only_a_control_seen_again_keeps_
             result = await run(registry, tool, element_id=target["id"], **extra)
             assert result["done"] is True and result["snapshot_stale"] is False
             assert fake.performed[-1][2:] == expected
-            assert result["now"] == {"changed": [], "gone": [], "new_windows": [], "more": False}
+            nothing = {"changed": [], "gone": [], "new_windows": [], "more": False}
+            assert result["now"] == {**nothing, "opened": None}
             again = ToolCall(name=tool, arguments={"element_id": target["id"], **extra})
             registry.prepare(again)
             rid = next(n.runtime_id for n in fake.trees[10] if n.name == name)

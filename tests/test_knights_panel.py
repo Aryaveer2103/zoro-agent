@@ -62,6 +62,7 @@ async def test_without_a_factory_knights_are_unavailable_and_start_refuses(tmp_p
     await r.h.start()
     assert r.view() == {
         "available": False,
+        "ready": False,
         "note": UNAVAILABLE,
         "running": False,
         "task": None,

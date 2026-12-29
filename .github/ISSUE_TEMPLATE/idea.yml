@@ -1,12 +1,12 @@
-name: An idea
-description: Something Zoro should do or do differently
+name: Suggest an idea
+description: Something Zoro should do, or do differently
 labels: [idea]
 body:
   - type: textarea
     id: problem
     attributes:
       label: What do you want to get done?
-      description: The situation, not the solution.
+      description: Describe the situation, not the solution.
     validations: {required: true}
   - type: textarea
     id: idea
@@ -17,4 +17,4 @@ body:
     attributes:
       label: Plugins
       options:
-        - label: I looked at docs/PLUGINS.md and a plugin cannot do this
+        - label: A plugin cannot do this (see docs/PLUGINS.md)

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from zoro.background import state
 from zoro.background.folders import Folders
+from zoro.online import online
 
 assert sys.platform != "win32", "The background service is for Linux"
 
@@ -78,19 +79,6 @@ class Download:
         except OSError:
             return None
         return found
-
-
-def online() -> bool:
-    """A route to somewhere. Without one a routine waits instead of failing."""
-    for table in ("/proc/net/route", "/proc/net/ipv6_route"):
-        with contextlib.suppress(OSError), open(table, encoding="ascii") as file:
-            for line in file:
-                parts = line.split()
-                if len(parts) > 2 and parts[1] == "00000000" and parts[2] != "00000000":
-                    return True
-                if len(parts) == 10 and parts[0] == "0" * 32 and parts[9] != "lo":
-                    return True
-    return False
 
 
 def window_open() -> bool:

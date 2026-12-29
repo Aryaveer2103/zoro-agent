@@ -45,7 +45,8 @@ hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 hl.config({
   general = { gaps_in = 0, gaps_out = 0, border_size = 0 },
   decoration = { rounding = 0, blur = { enabled = false }, shadow = { enabled = false } },
-  misc = { disable_hyprland_logo = true, disable_splash_rendering = true },
+  misc = { disable_hyprland_logo = true, disable_splash_rendering = true,
+    disable_watchdog_warning = true },
   animations = { enabled = false },
 })
 """
@@ -75,13 +76,17 @@ def run(
     extra: dict[str, str] | None = None,
     floating: bool = False,
     hyprland: bool = False,
+    size: tuple[int, int] = (1280, 800),
+    scale: int = 1,
 ) -> subprocess.CompletedProcess:
     # A Unix socket path has about 100 characters, so the runtime folder is a short one.
     runtime = Path(tempfile.mkdtemp(prefix="zd-"))
     home = folder / "home"
     home.mkdir()
     (folder / "sway.conf").write_text(
-        "xwayland disable\noutput HEADLESS-1 resolution 1280x800\ndefault_border none\n"
+        f"xwayland disable\noutput HEADLESS-1 resolution {size[0]}x{size[1]}\n"
+        + ("" if hyprland else f"output HEADLESS-1 scale {scale}\n")
+        + "default_border none\n"
         'seat seat0 fallback true\nfor_window [title=".*"] floating '
         + ("enable\n" if floating else "disable\n")
     )
@@ -103,7 +108,7 @@ def run(
         **(extra or {}),
     }
     if hyprland:
-        (folder / "hyprland.lua").write_text(_HYPRLAND)
+        (folder / "hyprland.lua").write_text(_HYPRLAND.replace("scale = 1", f"scale = {scale}"))
         environment |= {
             "ZORO_TEST_HYPRLAND": sys.executable,
             "ZORO_TEST_SHIM": str(Path(__file__).with_name("hyprland_shim.py")),

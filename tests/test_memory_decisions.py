@@ -61,6 +61,7 @@ LABELS = {
         "Project",
         "Folder it may read",
         "Only when this page changes",
+        "Uses",
         "What happens",
     ],
     "schedule.delete": ["Schedule", "What happens"],

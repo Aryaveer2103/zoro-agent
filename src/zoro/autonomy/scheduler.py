@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 
 from zoro.autonomy.away import Scope
+from zoro.autonomy.health import Health
 from zoro.autonomy.ledger import Ledger
 from zoro.autonomy.schedules import Schedule, ScheduleStore, next_slot, plan
 from zoro.telemetry import event
@@ -67,9 +68,11 @@ class Scheduler:
         enabled: Callable[[], bool],
         can_start: Callable[[], bool],
         tz: tzinfo | None = None,
+        health: Health | None = None,
     ):
         self._store, self._ledger, self._runner = store, ledger, runner
         self._clock, self._enabled, self._can_start = clock, enabled, can_start
+        self._health = health  # D210: room on the disk, and who is told why nothing ran.
         self._tz = tz or datetime.now().astimezone().tzinfo or UTC
         self._wake = asyncio.Event()
         self._stop = False
@@ -100,9 +103,14 @@ class Scheduler:
             key = f"{schedule.id}:{due.slot_key}"
             if due.action == "skip":
                 await self._ledger.mark(schedule.id, due.slot_time, due.missed_before + 1)
+                if self._health is not None:
+                    self._health.missed(schedule, due.slot_time, due.missed_before + 1)
                 reports.append(Report(schedule.id, key, "missed"))
                 continue
             if not self._can_start():
+                reports.append(Report(schedule.id, key, "deferred"))
+                continue
+            if self._pauses(schedule, due.slot_time):  # Not claimed: it may still run later.
                 reports.append(Report(schedule.id, key, "deferred"))
                 continue
             fire = Fire(
@@ -135,6 +143,8 @@ class Scheduler:
             return Report(schedule_id, key, "disabled")
         if not self._can_start():
             return Report(schedule_id, key, "deferred")  # Not claimed: it may be delivered again.
+        if self._pauses(found, at):
+            return Report(schedule_id, key, "deferred")
         fire = Fire(
             found,
             doc.scopes[found.scope],
@@ -144,6 +154,13 @@ class Scheduler:
             event_time=at,
         )
         return await self._start(fire, settle_until=None, missed=0)
+
+    def _pauses(self, schedule: Schedule, slot: datetime) -> bool:
+        why = self._health.problem() if self._health is not None else None
+        if self._health is None or why is None:
+            return False
+        self._health.paused(schedule, slot, why)
+        return True
 
     async def _start(self, fire: Fire, *, settle_until: datetime | None, missed: int) -> Report:
         schedule = fire.schedule

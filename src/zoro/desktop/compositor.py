@@ -8,6 +8,7 @@ and Hyprland's two focus commands were learnt from agent-sh/computer-use-linux (
 import contextlib
 import json
 import os
+import re
 import socket
 import struct
 from dataclasses import dataclass
@@ -197,9 +198,9 @@ class Hyprland:
                     "person whether to bring the window to the front",
                 )
 
-    def key_to(self, window: int, shift: bool, key: str) -> None:
+    def key_to(self, window: int, mods: str, key: str) -> None:
         """One key to that window only. The focus does not move."""
-        mods, to = "SHIFT" if shift else "", f"address:{window:#x}"
+        to = f"address:{window:#x}"
         self._do(
             f'hl.dsp.send_shortcut({{ mods = "{mods}", key = "{key}", window = "{to}" }})',
             f"sendshortcut {mods}, {key}, {to}",
@@ -215,6 +216,17 @@ class Hyprland:
                 f"setprop {to} renderunfocused 1",
             )
 
+    def hold_focus(self, app: str, on: bool) -> None:
+        """While Zoro works in an app behind the person's own window, a dialog that the app opens
+        must not catch what they are typing (D207). The rule ends with the action; versions
+        without it answer with an error, and the caller looks who is in front."""
+        name = "zoro-quiet-" + re.sub(r"[^A-Za-z0-9]", "-", app)
+        self._ask(
+            f"eval hl.window_rule({{ name = {_lua(name)}, enabled = {str(on).lower()}, "
+            f"match = {{ class = {_lua(f'^({re.escape(app)})$')} }}, no_initial_focus = true, "
+            'suppress_event = "activate activatefocus" })'
+        )
+
     def open_hidden(self, command: str) -> None:
         """Start a program on Zoro's own workspace, without going there."""
         text = f"[workspace name:{WORKSPACE} silent] {command}"
@@ -222,7 +234,9 @@ class Hyprland:
 
     def layout(self) -> str:
         keyboards = self._json("devices").get("keyboards", [])
-        main = next((k for k in keyboards if k.get("main")), None)
+        # Zoro's own keyboard is a US one and says nothing about the person's.
+        real = [k for k in keyboards if not str(k.get("name")).startswith("hl-virtual")]
+        main = next((k for k in real or keyboards if k.get("main")), next(iter(real), None))
         return str((main or {}).get("layout", "")).split(",")[0]
 
 
@@ -286,6 +300,7 @@ class Sway:
                             or ""
                         ),
                         x11=node.get("shell") == "xwayland",
+                        handle=str(node.get("foreign_toplevel_identifier") or ""),
                     )
                 )
                 return

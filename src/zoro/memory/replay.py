@@ -31,7 +31,7 @@ from zoro.agent.state import AgentState, Observation
 from zoro.contracts import JsonObject, Usage
 from zoro.evals import views
 from zoro.intelligence.generative.base import Generation, GenerationRequest
-from zoro.memory import privacy, sorting
+from zoro.memory import app_steps, privacy, sorting
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.skills import SORT, Replay, Step, render, step_line
 from zoro.policy.approvals import _display
@@ -51,10 +51,11 @@ def replay_config(ready: Replay, base: RuntimeConfig) -> RuntimeConfig:
     """Enough iterations for every step, one fresh observation before each, and the finish."""
     steps = len(ready.plan.steps)
     return RuntimeConfig(
-        max_iterations=min(100, 2 * steps + 3),
+        max_iterations=min(100, 4 * steps + 3),
         timeout_seconds=base.timeout_seconds,
         max_failures=base.max_failures,
-        max_input_bytes=base.max_input_bytes,
+        # No model reads it, and a large window has to be seen whole.
+        max_input_bytes=max(base.max_input_bytes, 400_000),
         persona="",  # No model reads these instructions.
     )
 
@@ -86,13 +87,14 @@ class ReplayRuntime(AgentRuntime):
         self._rest, self._tell = rest, tell
 
     async def _loop(self, state: AgentState, deadline: asyncio.Timeout) -> None:
-        assert isinstance(self.model, SkillReplayProvider)
+        saved: Any = self.model  # It proposes saved steps: a shortcut, or an interrupted task.
         try:
             return await super()._loop(state, deadline)
         except HandOver as why:
             self._tell(str(why))
-            state.observations.append(self.model.left(str(why)))
+            state.observations.append(saved.left(str(why)))
         self._rest.taken_over = self.taken_over
+        self._rest.reconnect = self.reconnect
         self._rest.guard = self.guard  # A "no" to a saved step is a "no" to the model too.
         await self._rest._loop(state, deadline)
 
@@ -106,12 +108,18 @@ class SkillReplayProvider:
         self._tools = set(available_tools)
         self._index = 0
         self._expect: str | None = None  # The tool whose result we are waiting to read.
-        self._advance = False  # Whether that result completes a saved step.
+        self._advance = 0  # How many saved steps that result completes.
         self._view: dict[str, JsonValue] | None = None
         self._listing: dict[str, Any] | None = None  # The folder as it is now, for sorting (D187).
         self._sorted = ""
+        self._window: str | None = None  # The app's window in this session, and what it shows.
+        self._in_app: dict[str, Any] | None = None
+        self._windows: list[Any] | None = None
+        self._waited = 0
 
     async def generate(self, request: GenerationRequest) -> Generation:
+        if self._waited:
+            await asyncio.sleep(0.5)  # An app that was just started has no window yet.
         return Generation(
             data=self._decide(request),
             usage=Usage(provider="skill-replay", model_calls=0, cost_usd=0.0),
@@ -143,16 +151,18 @@ class SkillReplayProvider:
             return self._stop(f"Step {number} would be too large, so I stopped: {exc}")
         if step.tool == SORT:
             return self._sort(args, number, request)
+        if step.tool in (app_steps.STEPS, app_steps.FOCUS):
+            return self._app_step(step, number)
         if step.target is not None:
             if self._view is None:
                 if "browser.get_page_state" not in self._tools:
                     return self._differs("I can't look at the page again here, so I stopped")
-                return self._call("browser.get_page_state", {}, advance=False)
+                return self._call("browser.get_page_state", {}, advance=0)
             problem, element_id = self._resolve(step, number)
             if problem is not None:
                 return problem
             args["element_id"] = element_id
-        return self._call(step.tool, args, advance=True)
+        return self._call(step.tool, args, advance=1)
 
     def _read_result(self, observations: list[dict[str, Any]]) -> JsonObject | None:
         number = self._index + 1
@@ -172,10 +182,69 @@ class SkillReplayProvider:
         self._listing = data if isinstance(data, dict) and self._expect == LIST else None
         if self._expect == SORT and (data or {}).get("status") != "applied":
             return self._differs("Not all files could be moved, so I stopped")
+        if (self._expect or "").startswith("desktop."):
+            return self._read_app(data if isinstance(data, dict) else {}, number)
         self._expect = None
         if self._advance:
             self._index += 1
             return self._check(self._steps[number - 1], number)
+        return None
+
+    # ------------------------------------------------------------------ steps in an app (D208)
+
+    def _app_step(self, step: Step, number: int) -> JsonObject:
+        app = str(step.args["app"])
+        if self._window is None:
+            if self._windows is None:
+                return self._call(app_steps.LIST, {}, advance=0)
+            rows = [w for w in self._windows if w.get("allowed") and w.get("process") == app]
+            before = self._steps[self._index - 1].tool if self._index else ""
+            if not rows and before == app_steps.LAUNCH and self._waited < 30:
+                self._waited += 1
+                return self._call(app_steps.LIST, {}, advance=0)
+            self._waited = 0
+            if len(rows) != 1:
+                many = "more than one window of" if rows else "no open window of"
+                return self._differs(f"There is {many} {app}, so I stopped before step {number}")
+            self._window = str(rows[0]["id"])
+        if step.tool == app_steps.FOCUS:
+            return self._call(app_steps.FOCUS, {"window_id": self._window}, advance=1)
+        if self._in_app is None:
+            return self._call(app_steps.OBSERVE, {"window_id": self._window}, advance=0)
+        card = [step]
+        for later in self._steps[self._index + 1 :]:
+            together = (later.tool, later.args.get("group")) == (step.tool, step.args["group"])
+            if not together or later.args["app"] != app or len(card) == 12:
+                break
+            card.append(later)
+        steps, why = app_steps.call_of(card, self._params, self._in_app)
+        if why is not None:
+            return self._differs(f"{why}, so I stopped before step {number}")
+        return self._call(app_steps.STEPS, {"steps": steps}, advance=len(card))
+
+    def _read_app(self, data: dict[str, Any], number: int) -> JsonObject | None:
+        tool, self._expect = self._expect, None
+        if tool == app_steps.LIST:
+            self._windows = data.get("windows") or []
+            return None
+        if tool == app_steps.OBSERVE:
+            self._in_app = data
+            return None
+        done, self._index = self._index + self._advance, self._index + self._advance
+        self._in_app = self._windows = None
+        if tool != app_steps.STEPS:
+            self._window = None if tool == app_steps.LAUNCH else self._window
+            return None
+        if data.get("done") is not True:
+            self._index = done - self._advance + int(data.get("ran") or 0)
+            return self._differs(f"{data.get('stopped') or 'Not every step was done'}. I stopped")
+        opened = (data.get("now") or {}).get("opened")
+        title = str(opened["window"]["title"]) if isinstance(opened, dict) else None
+        after = self._steps[done - 1].after
+        if after is not None and after.opens and _same(title or "") != _same(after.opens):
+            return self._differs(f"“{after.opens}” did not open after step {done}, so I stopped")
+        if isinstance(opened, dict):
+            self._window, self._in_app = str(opened["window"]["id"]), opened
         return None
 
     def _sort(self, args: dict[str, Any], number: int, request: GenerationRequest) -> JsonObject:
@@ -184,7 +253,7 @@ class SkillReplayProvider:
         if self._listing is None:
             if LIST not in self._tools:
                 return self._differs("I can't look into the folder here, so I stopped")
-            return self._call(LIST, {"path": folder}, advance=False)
+            return self._call(LIST, {"path": folder}, advance=0)
         moves = sorting.plan(folder, str(args["rule"]), self._listing)
         self._listing = None
         if moves is None:
@@ -193,7 +262,7 @@ class SkillReplayProvider:
             return self._differs(f"{len(moves)} files are too many for one plan, so I stopped")
         if moves:
             self._sorted = f" Moved {sorting.counted(moves)}. Other files stay where they are."
-            return self._call(SORT, {"moves": moves}, advance=True)
+            return self._call(SORT, {"moves": moves}, advance=1)
         self._sorted = " There is nothing to sort: no file of these types is there."
         self._index = number
         return self._decide(request)
@@ -249,7 +318,7 @@ class SkillReplayProvider:
 
     # ------------------------------------------------------------------ outputs
 
-    def _call(self, tool: str, args: dict[str, Any], *, advance: bool) -> JsonObject:
+    def _call(self, tool: str, args: dict[str, Any], *, advance: int) -> JsonObject:
         self._expect, self._advance = tool, advance
         return {"kind": "tool", "call": {"name": tool, "arguments": args}}
 

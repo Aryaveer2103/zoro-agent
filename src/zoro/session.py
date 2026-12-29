@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -15,11 +16,12 @@ import httpx
 from zoro.agent.context import DEFAULT_MAX_INPUT_BYTES
 from zoro.agent.runtime import AgentRuntime, RuntimeConfig
 from zoro.agent.state import MEMORY_RECALL_ID as MEMORY_RECALL_ID  # Re-exported (D129.2).
-from zoro.agent.state import AgentState
+from zoro.agent.state import AgentState, Status
 from zoro.contracts import exception_chain
 from zoro.engines.base import engine_of
 from zoro.intelligence.generative.base import GenerativeModelProvider
 from zoro.intelligence.generative.compatible import CompatibleProvider
+from zoro.online import back, lost
 from zoro.policy.approvals import ApprovalDecision, PendingApproval
 from zoro.telemetry import event
 from zoro.tools.base import ToolError
@@ -73,6 +75,7 @@ class Session:
     signed_in: bool = False  # The browser uses the person's own profile (D150, D157).
     # D179: a saved shortcut (its provider, its config, whom to tell) goes before `model`.
     first: "tuple[Any, RuntimeConfig, Callable[[str], None]] | None" = None
+    knights: bool = False  # D212: two or three readers at once. Off.
     tell: Callable[[str], None] = lambda _: None  # Shows the person a line during a task.
 
     def private_pages(self) -> bool:
@@ -186,6 +189,7 @@ async def open_session(
     workspace_root: Path | None = None,
     workspace_write_root: Path | None = None,
     undo_history: int = 64,
+    undo_folder: Path | None = None,
     action_format: Literal["json_object", "tools"] = "tools",
     rate_limit_wait_s: float = 0,
     browser_factory: Callable[..., Any] = PlaywrightBackend,
@@ -287,7 +291,7 @@ async def open_session(
             from zoro.tools.workspace.mutation_tools import register_workspace_mutations
             from zoro.tools.workspace.mutations import WorkspaceMutations
 
-            mutations = WorkspaceMutations(writer, undo_history=undo_history)
+            mutations = WorkspaceMutations(writer, undo_folder, undo_history=undo_history)
             register_workspace_mutations(registry, mutations)
         desktop = None
         if desktop_config is not None:
@@ -394,6 +398,13 @@ async def run_goal(
     around its effect, and a write gate (D99) checks it again when it executes. `resume` marks a
     run that proposes an interrupted task's recorded steps again (7.2)."""
     registry: ToolRegistry = session.registry
+    if session.knights:
+        from zoro.task.knights import Knights, tool
+
+        more = ToolRegistry()
+        for one in [*registry.tools(), tool(Knights(session, state))]:
+            more.register(one)
+        registry = more
     run = None
     if journal is not None:
         from zoro.autonomy.journal import JournaledRegistry
@@ -411,6 +422,7 @@ async def run_goal(
     try:
         runtime = _runtime(session, registry, approval, checkpoint)
         runtime.taken_over = taken_over
+        runtime.reconnect = partial(back, session.tell)
         await runtime.run(state)
     finally:
         try:
@@ -486,17 +498,19 @@ async def _end_journal(run: Any, state: AgentState, resumed: bool) -> None:
     refusal by the write check, a rule or Zoro itself does not (D104). The file stays while a
     step may have happened or a resumed task still has steps that need the person."""
     try:
-        if resumed:
-            declined = {
-                o.call_id
-                for o in state.observations
-                if o.error is not None and o.error.code == "approval_denied"
-            }
-            for record in state.tool_calls:
-                action = run.links.get(record.call.id)
-                if record.status == "denied" and record.call.id in declined and action is not None:
-                    await asyncio.shield(run.dropped(action))
-        await asyncio.shield(run.end(state.status))
+        declined = {
+            o.call_id
+            for o in state.observations
+            if o.error is not None and o.error.code == "approval_denied"
+        }
+        failure = state.failures[-1].code if state.failures else ""
+        gone = state.status in (Status.FAILED, Status.TIMED_OUT) and lost(failure)
+        for record in state.tool_calls if resumed or gone else ():
+            action = run.links.get(record.call.id)
+            if record.status == "denied" and record.call.id in declined and action is not None:
+                await asyncio.shield(run.dropped(action))
+        if not gone:  # D211: else it stays among the unfinished tasks, with its steps.
+            await asyncio.shield(run.end(state.status))
     except Exception as exc:
         event("journal_unavailable", task_id=state.task_id, reason=exception_chain(exc))
 

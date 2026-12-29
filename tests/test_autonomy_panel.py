@@ -274,7 +274,8 @@ async def test_saying_it_did_happen_skips_the_step_for_good(tmp_path):
     assert rig.card()["kind"] == "resume.mark_done"
     await rig.answer(True)
     assert rig.view()["unfinished"][0]["status"] == "nothing_left"
-    assert (await rig.ask("unfinished.resume", id=RUN))["ok"] is False
+    rig.h.core.has_model = lambda: False
+    assert (await rig.ask("unfinished.resume", id=RUN))["ok"] is False  # Nothing to redo.
     assert rig.world.effects == []
     await rig.stop()
 

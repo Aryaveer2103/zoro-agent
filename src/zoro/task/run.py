@@ -196,7 +196,9 @@ class TaskRun:
         return receipt
 
 
-async def rewind_task(folder: Path, task_id: str, undo_history: int = 64) -> rewind.Rewound:
+async def rewind_task(
+    folder: Path, task_id: str, undo_history: int = 64, undo_folder: Path | None = None
+) -> rewind.Rewound:
     """The button and `zoro rewind`. Only the person can call this."""
     from zoro.tools.workspace.capability import WorkspaceConfigurationError
     from zoro.tools.workspace.mutations import WorkspaceMutations
@@ -220,5 +222,5 @@ async def rewind_task(folder: Path, task_id: str, undo_history: int = 64) -> rew
     except WorkspaceConfigurationError:
         raise ShadowError(f"The folder cannot be opened: {root}") from None
     async with writer:
-        mutations = WorkspaceMutations(writer, undo_history=undo_history)
+        mutations = WorkspaceMutations(writer, undo_folder, undo_history=undo_history)
         return await rewind.rewind(state, folder, mutations, Path(root), is_read)

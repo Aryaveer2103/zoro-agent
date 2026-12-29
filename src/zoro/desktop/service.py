@@ -13,7 +13,7 @@ import sys
 import threading
 import unicodedata
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -32,16 +32,16 @@ from zoro.desktop.backend import (
     RawWindow,
     RuntimeId,
 )
-from zoro.desktop.geometry import Monitor, Rect, center, monitor_for
+from zoro.desktop.geometry import Monitor, Rect, center, contains, monitor_for
 from zoro.desktop.guard import is_password_manager
 from zoro.desktop.keys import Stroke
 from zoro.desktop.worker import UiaWorker
 from zoro.policy.approvals import _DIRECTION
 from zoro.tools.base import ToolCall
 
-MAX_NODES = 150
-MAX_DEPTH = 12
-MAX_ELEMENT_BYTES = 8000
+MAX_NODES = 700
+MAX_DEPTH = 60  # GTK 4, Chromium and LibreOffice put their content 20 to 30 boxes deep (D202).
+MAX_ELEMENT_BYTES = 7000  # Of the short lines that the model reads, not of the record.
 MAX_WINDOWS = 40
 MAX_MONITORS = 8
 MAX_SELECTED = 2000
@@ -60,6 +60,7 @@ _FALLBACK_BLOCKERS = frozenset({"invoke", "toggle", "select", "expand", "value"}
 
 def clean(text: str, limit: int) -> str:
     """One line, no control or direction characters, capped (page/UI text is untrusted)."""
+    text = text.replace("\u200b", "").replace("\ufeff", "")  # Nobody sees these.
     kept = "".join(
         c for c in text if c not in _DIRECTION and (c.isspace() or unicodedata.category(c) != "Cc")
     )
@@ -115,6 +116,7 @@ class ElementView(Model):
     monitor: int | None
     depth: int
     actions: list[str]
+    text: str = ""  # What a paragraph, a field or a sheet holds, or the start of it.
 
 
 class Snapshot(Model):
@@ -145,6 +147,8 @@ class Change(Model):
     gone: list[str] = Field(default_factory=list)
     new_windows: list[str] = Field(default_factory=list)
     more: bool = False  # Not all of it is listed here; observe for the rest.
+    # The new window, already read, when there is exactly one. Only its IDs work then.
+    opened: Snapshot | None = None
 
 
 class ActionResult(Model):
@@ -155,6 +159,7 @@ class ActionResult(Model):
     now: Change | None = None
     note: str | None = None
     untrusted: bool = True
+    picture: Picture | None = Field(default=None, exclude=True, repr=False)
 
 
 class ShowResult(Model):
@@ -178,6 +183,7 @@ class StepsResult(Model):
     now: Change | None = None
     note: str | None = None
     untrusted: bool = True
+    picture: Picture | None = Field(default=None, exclude=True, repr=False)
 
 
 @dataclass(frozen=True)
@@ -200,6 +206,8 @@ class ElementBinding:
     states: tuple[str, ...] = ()
     near: tuple[str, ...] = ()  # The texts in the same row: which "Delete" this is.
     twin: bool = False  # Another control of the window has the same role and name.
+    near_ids: tuple[RuntimeId, ...] = ()
+    text: str = ""  # What it held then.
 
     @property
     def beside(self) -> str:
@@ -262,6 +270,20 @@ class View:
     height: int
     data: bytes
     pixels: bytes
+    first: tuple[int, int] = (0, 0)  # The point that was zoomed at: the model's first answer.
+    looks: int = 1  # How many times it zoomed for this one.
+
+
+@dataclass(frozen=True)
+class Overview:
+    """Trusted: the last picture that was not zoomed. A window, or the part of it that changed."""
+
+    hwnd: int
+    pid: int
+    whole: Rect
+    rect: Rect
+    width: int
+    height: int
 
 
 @dataclass(frozen=True)
@@ -336,8 +358,11 @@ class DesktopController:
         self._pause_s, self._show_s = pause_s, show_s
         self._ids = 0  # The last element number of the current snapshot.
         self._shown: dict[str, ElementView] = {}
+        self._left_out: set[tuple[RuntimeId, str, str]] = set()
         self._views: dict[str, View] = {}
-        self._looked: tuple[int, int, Rect, int, int] | None = None
+        self._looked: Overview | None = None
+        # Whether pictures may go to the chosen model now. Set with the look tools (D209).
+        self.sends_pictures: Callable[[], bool] = lambda: False
         self._view_seq = 0
         self._snapshot_seq = 0
         self._snapshot: int | None = None
@@ -464,9 +489,7 @@ class DesktopController:
                 "desktop_element_moved", "Its state changed since the snapshot; observe again"
             )
         if binding.near:
-            if nodes is None:
-                nodes = b.tree(binding.hwnd, MAX_NODES, MAX_DEPTH).nodes
-            near = _near(node, nodes)
+            near = self._row_now(b, binding, node) if nodes is None else _near(node, nodes)
             if near[:1] != binding.near[:1] or (not again and near != binding.near):
                 raise DesktopError(
                     "desktop_element_moved", "Its row shows something else now; observe again"
@@ -476,6 +499,17 @@ class DesktopController:
                 "desktop_element_moved", "Zoro cannot tell which one it is now; observe again"
             )
         return node
+
+    @staticmethod
+    def _row_now(b: DesktopBackend, binding: ElementBinding, node: RawNode) -> tuple[str, ...]:
+        """The texts beside it, read again. While the row still holds the same controls only these
+        are asked for; else the whole window is."""
+        same_row = getattr(b, "same_row", None)
+        if same_row is not None and binding.near_ids:
+            row = same_row(binding.hwnd, list(binding.near_ids))
+            if row is not None and None not in row:
+                return _near(node, tuple(row))
+        return _near(node, b.tree(binding.hwnd, MAX_NODES, MAX_DEPTH).nodes)
 
     # Read tools.
 
@@ -524,7 +558,7 @@ class DesktopController:
             raise DesktopError("desktop_stale_window", "Unknown window ID; list windows again")
         return binding
 
-    async def observe(self, window_id: str | None = None) -> Snapshot:
+    async def observe(self, window_id: str | None = None, find: str | None = None) -> Snapshot:
         chosen = self.window_binding(window_id) if window_id is not None else None
 
         def job(b: DesktopBackend) -> tuple[RawWindow, RawTree, list[Monitor], bool]:
@@ -544,30 +578,48 @@ class DesktopController:
             return window, tree, b.monitors()[:MAX_MONITORS], self._elevated(b, window)
 
         window, tree, monitors, elevated = await self._worker.call(job, self._observe_s)
-        return self._snapshot_from(window, tree, monitors, elevated)
+        return self._snapshot_from(window, tree, monitors, elevated, find)
 
     def _snapshot_from(
-        self, window: RawWindow, tree: RawTree, monitors: list[Monitor], elevated: bool
+        self,
+        window: RawWindow,
+        tree: RawTree,
+        monitors: list[Monitor],
+        elevated: bool,
+        find: str | None = None,
     ) -> Snapshot:
         self._snapshot_seq += 1
         number = self._snapshot_seq
         window_id = self._window_id(window)
         shown_window = self._windows[window_id].shown
-        elements: list[ElementView] = []
         bindings: dict[str, ElementBinding] = {}
         truncation = list(tree.truncated)
-        used, twins = 2, _twins(tree.nodes)  # 2: "[]"
-        for index, node in enumerate(tree.nodes, start=1):
-            view = _view(f"d{number}e{index}", node, monitors)
-            size = len(json.dumps(view.model_dump(mode="json")).encode()) + (2 if elements else 0)
-            if used + size > MAX_ELEMENT_BYTES:
-                truncation.append("bytes")
-                break
-            used += size
-            elements.append(view)
-            bindings[view.id] = _bind(view, node, number, window, shown_window, tree.nodes, twins)
+        twins, worth = _twins(tree.nodes), _worth(tree.nodes)
+        if find is not None:
+            wanted = find.casefold()
+            worth = [n for n in worth if wanted in f"{n.name} {n.text}".casefold()]
+        views = [_view(f"d{number}e{n}", node, monitors) for n, node in enumerate(worth, start=1)]
+        kept = _chosen(worth, [_cost(v) for v in views], MAX_ELEMENT_BYTES)
+        if len(kept) < len(views):
+            truncation.append("bytes")
+        for index, (view, node) in enumerate(zip(views, worth, strict=True)):
+            if index in kept:
+                bindings[view.id] = _bind(
+                    view, node, number, window, shown_window, tree.nodes, twins
+                )
+        elements = [v for index, v in enumerate(views) if index in kept]
         self._snapshot, self._elements = number, bindings
-        self._shown, self._ids = {v.id: v for v in elements}, len(elements)
+        self._shown, self._ids = {v.id: v for v in elements}, len(views)
+        # What was not listed: it is no news when something else changes.
+        self._left_out = {
+            (n.runtime_id, n.role, n.name) for i, n in enumerate(worth) if i not in kept
+        }
+        if find is not None:
+            self._left_out = {(n.runtime_id, n.role, n.name) for n in _worth(tree.nodes)} - {
+                (b.runtime_id, b.role, b.name) for b in bindings.values()
+            }
+        if find is not None and not elements:
+            truncation.append("nothing in view has these words; scroll, or observe without find")
         return Snapshot(
             snapshot=f"d{number}",
             window=SnapshotWindow(
@@ -598,8 +650,10 @@ class DesktopController:
         views: dict[str, ElementView] = {}
         change = Change()
         used, twins = 2, _twins(tree.nodes)
-        for node in tree.nodes:
+        for node in _worth(tree.nodes):
             known = old.get((node.runtime_id, node.role, node.name))
+            if known is None and (node.runtime_id, node.role, node.name) in self._left_out:
+                continue  # The first reading already said that not everything is listed.
             if known is None:
                 self._ids += 1
             view = _view(known or f"d{snapshot}e{self._ids}", node, monitors)
@@ -608,7 +662,7 @@ class DesktopController:
             views[view.id] = view
             # Only another place says nothing about what the action did.
             if before is None or _facts(before) != _facts(view):
-                used += len(json.dumps(view.model_dump(mode="json")).encode()) + 2
+                used += _cost(view)
                 if used > MAX_ELEMENT_BYTES:
                     change.more = True
                 else:
@@ -631,19 +685,25 @@ class DesktopController:
 
         data, kind, width, height, window = await self._worker.call(job, self._act_s)
         self._window_id(window)
-        self._looked = (window.hwnd, window.pid, window.rect, width, height)
+        self._looked = Overview(window.hwnd, window.pid, window.rect, window.rect, width, height)
         title = clean(window.title, TITLE_CHARS)
         return Picture(data=data, media_type=kind), width, height, title
 
-    async def zoom(self, x: int, y: int) -> tuple[Picture, View]:
-        """One part of the last picture, sharp. Only in such a part can a point be clicked."""
-        if self._looked is None:
+    async def zoom(self, x: int, y: int, again: str | None = None) -> tuple[Picture, View]:
+        """One part of the last picture, sharp. Only in such a part can a point be clicked.
+        `again` names a sharp part in which the model pointed at another place than before."""
+        old = self._views.get(again) if again is not None else None
+        if self._looked is None or (again is not None and old is None):
             raise DesktopError("desktop_no_picture", "Look at the window first")
-        hwnd, pid, rect, width, height = self._looked
-        if not (0 <= x < width and 0 <= y < height):
+        seen: Overview | View = old or self._looked
+        hwnd, pid, rect, shown = seen.hwnd, seen.pid, seen.whole, seen.rect
+        if not (0 <= x < seen.width and 0 <= y < seen.height):
             raise DesktopError("desktop_no_picture", "That point is not in the last picture")
         wide, high = rect[2] - rect[0], rect[3] - rect[1]
-        at = (rect[0] + x * wide // width, rect[1] + y * high // height)
+        at = (
+            shown[0] + x * (shown[2] - shown[0]) // seen.width,
+            shown[1] + y * (shown[3] - shown[1]) // seen.height,
+        )
         size = (min(ZOOM_SIZE[0], wide), min(ZOOM_SIZE[1], high))
         left = min(max(at[0] - size[0] // 2, rect[0]), rect[2] - size[0])
         top = min(max(at[1] - size[1] // 2, rect[1]), rect[3] - size[1])
@@ -658,13 +718,31 @@ class DesktopController:
 
         window, (data, broad, tall, pixels) = await self._worker.call(job, self._act_s)
         self._view_seq += 1
-        shown = self._windows[self._window_id(window)].shown
+        name = self._windows[self._window_id(window)].shown
         view = View(
-            self._view_seq, hwnd, pid, shown, rect, part,
-            max(1, broad // size[0]), broad, tall, data, pixels,
+            self._view_seq, hwnd, pid, name, rect, part,
+            max(1, broad // size[0]), broad, tall, data, pixels, at, 1 + (old.looks if old else 0),
         )  # fmt: skip
         self._views = {f"p{view.number}": view}  # The newest one only.
         return Picture(data=data, media_type="image/png"), view
+
+    async def named_in(self, view: View) -> list[str]:
+        """What the app itself says is in that part, to check the picture against (D209)."""
+
+        def job(b: DesktopBackend) -> list[str]:
+            found = []
+            for n in b.tree(view.hwnd, MAX_NODES, MAX_DEPTH).nodes:
+                x, y = (n.rect[0] + n.rect[2]) // 2, (n.rect[1] + n.rect[3]) // 2
+                if not n.name.strip() or not contains(view.rect, x, y) or n.role in _DRAWN:
+                    continue
+                if set(n.actions) - {"text"} and n.role not in _BOXES and not n.offscreen:
+                    x, y = (x - view.rect[0]) * view.scale, (y - view.rect[1]) * view.scale
+                    found.append(f'{n.role} "{clean(n.name, 60)}" at {x},{y}')
+            return found[:12]
+
+        with contextlib.suppress(DesktopError):
+            return await self._worker.call(job, self._observe_s)
+        return []
 
     def view(self, picture: str, x: int, y: int) -> View:
         view = self._views.get(picture)
@@ -674,12 +752,26 @@ class DesktopController:
             raise DesktopError("desktop_no_picture", "That point is not in the picture")
         if pictures.is_plain(_around(view, x, y)):
             raise DesktopError("desktop_unclear_point", "There is nothing to see at that point")
+        # D209: found twice, in the overview and in the sharp part. Two answers that differ are
+        # looked at once more, and then it is not pressed.
+        at = (view.rect[0] + x // view.scale, view.rect[1] + y // view.scale)
+        if max(abs(at[0] - view.first[0]), abs(at[1] - view.first[1])) > NEAR:
+            if view.looks > 1:
+                raise DesktopError(
+                    "desktop_unclear_point",
+                    "The place was different again, so nothing was pressed; ask the person",
+                )
+            raise DesktopError(
+                "desktop_unclear_point",
+                f"That is not the place you zoomed at. Zoom once more, at {x},{y} with "
+                f"again={picture}, and click in that picture",
+            )
         return view
 
     async def click_at(self, view: View, x: int, y: int) -> ActionResult:
         at = (view.rect[0] + x // view.scale, view.rect[1] + y // view.scale)
 
-        def job(b: DesktopBackend) -> None:
+        def job(b: DesktopBackend) -> Any:
             self._free(b)
             window = b.window(view.hwnd)
             if window is None or window.pid != view.pid or window.rect != view.whole:
@@ -687,10 +779,10 @@ class DesktopController:
             self._admit(b, window)
             if b.foreground() != view.hwnd:
                 raise DesktopError("desktop_not_foreground", "Focus the window first")
-            if self._controls(b, view.hwnd):
+            if (control := self._control_at(b, view, *at)) is not None:
                 raise DesktopError(
                     "desktop_has_controls",
-                    "This window describes its controls; use their IDs instead of a picture",
+                    f"The app describes what is there: {control}. Use its ID instead of a picture",
                 )
             _, width, _, pixels = b.part(view.hwnd, view.rect)
             now = View(**{**vars(view), "pixels": pixels, "width": width})
@@ -700,25 +792,102 @@ class DesktopController:
                 raise DesktopError(
                     "desktop_picture_changed", "That spot looks different now; look again"
                 )
-            b.mouse(view.hwnd, "left", *at, (0, 0))
+            eyes = self._open_eyes(b, view.hwnd)
+            try:
+                b.mouse(view.hwnd, "left", *at, (0, 0))
+            except BaseException:
+                if eyes is not None:
+                    eyes.close()
+                raise
+            return eyes
 
         await self._calm(view.hwnd, mouse=True)
         try:
-            await self._worker.call(job, self._act_s)
+            eyes = await self._run(job)
         finally:
             self._views = {}
-        return ActionResult(action="click_at", method="input", note="Look again to see the result")
+        picture, note = await self._changed_part(eyes, view.hwnd)
+        return ActionResult(action="click_at", method="input", note=note, picture=picture)
+
+    def _open_eyes(self, b: DesktopBackend, hwnd: int) -> Any:
+        """Only for a window that the model already sees in pictures."""
+        if self._looked is None or self._looked.hwnd != hwnd or not self.sends_pictures():
+            return None
+        eyes: Any = getattr(b, "eyes", None)
+        return eyes(hwnd) if eyes is not None else None
+
+    async def _changed_part(self, eyes: Any, hwnd: int) -> tuple[Picture | None, str]:
+        """D209: what looks different after an action, sharp and alone, or the whole window again
+        when most of it is new. The compositor says when something changed; nothing is polled."""
+        if eyes is None:
+            return None, "Look again to see the result"
+
+        def job(b: DesktopBackend) -> tuple[Picture | None, str]:
+            try:
+                changed = eyes.change()
+                if changed is None:
+                    return None, (
+                        "It was sent. Nothing in the window looks different, and some apps show "
+                        "nothing: do not do it again. If you cannot see that it worked, say so"
+                    )
+                window = b.window(hwnd)
+                if window is None:
+                    return None, "The window closed"
+                self._admit(b, window)
+                wide, high = window.rect[2] - window.rect[0], window.rect[3] - window.rect[1]
+                full = eyes.size
+                part = _with_edge(changed, full)
+                size = (part[2] - part[0]) * (part[3] - part[1])
+                if 2 * size > full[0] * full[1] or max(part[2] - part[0], part[3] - part[1]) > 1280:
+                    data, kind, width, height = b.capture(hwnd)
+                    rect, note = window.rect, "Most of the window changed; it is attached"
+                else:
+                    width, height, pixels = eyes.cut(part)
+                    data, kind = pictures.png(width, height, pixels), "image/png"
+                    rect = (
+                        window.rect[0] + part[0] * wide // full[0],
+                        window.rect[1] + part[1] * high // full[1],
+                        window.rect[0] + part[2] * wide // full[0],
+                        window.rect[1] + part[3] * high // full[1],
+                    )
+                    note = "The part that changed is attached; it is the last picture now"
+                self._looked = Overview(hwnd, window.pid, window.rect, rect, width, height)
+                return Picture(data=data, media_type=kind), note
+            finally:
+                eyes.close()
+
+        try:
+            return await self._worker.call(job, self._observe_s)
+        except (DesktopError, OSError):
+            return None, "Look again to see the result"
 
     @staticmethod
-    def _controls(b: DesktopBackend, hwnd: int) -> bool:
-        """Whether the app shows anything that can be pressed or filled in by name."""
+    def _control_at(b: DesktopBackend, view: View, x: int, y: int) -> str | None:
+        """What the app itself says is at that point. A drawing surface or the whole page is no
+        control: it cannot be pressed by name at one place (D205)."""
         try:
-            nodes = b.tree(hwnd, MAX_NODES, MAX_DEPTH).nodes
+            tree = b.tree(view.hwnd, MAX_NODES, MAX_DEPTH)
         except DesktopError as exc:
             if exc.code == "desktop_no_accessibility":
-                return False
+                return None
             raise
-        return any(set(n.actions) - {"text"} for n in nodes)
+        left, top, right, bottom = view.whole
+        large = (right - left) * (bottom - top) // 4
+        for n in reversed(tree.nodes):
+            named = n.role not in ("window", "document") and FINANCIAL.search(n.name)
+            if named and contains(n.rect, x, y):  # However it is drawn, the app has said it.
+                raise DesktopError(
+                    "desktop_financial_blocked",
+                    "The app says that a purchase or payment is there; that is for the person",
+                )
+            useful = set(n.actions) - {"text"}
+            size = (n.rect[2] - n.rect[0]) * (n.rect[3] - n.rect[1])
+            drawn = n.role in _DRAWN or size > large
+            if contains(n.rect, x, y) and (n.password or (useful and not drawn)):
+                return f'{n.role} "{clean(n.name, NAME_CHARS)}"'
+        if {"nodes", "depth"} & set(tree.truncated):
+            return "more controls than Zoro can check"
+        return None
 
     async def selected_text(self) -> SelectedText:
         def job(b: DesktopBackend) -> tuple[str, str | None]:
@@ -779,65 +948,191 @@ class DesktopController:
                 )
 
     async def act(self, binding: ElementBinding, action: str, value: Value = None) -> ActionResult:
+        async with self._watching(binding.hwnd) as eyes:
+            return await self._act(binding, action, value, eyes)
+
+    async def _act(
+        self, binding: ElementBinding, action: str, value: Value, eyes: Any
+    ) -> ActionResult:
         before = await self._start(binding, action, value)
         try:
             method = await self._do(binding, action, value)
-        except BaseException:
-            self._invalidate(binding.snapshot)
-            raise
+        except BaseException as exc:
+            await self._quiet(binding, on=False)
+            if not isinstance(exc, DesktopError) or exc.code in _UNSURE:
+                self._invalidate(binding.snapshot)
+            raise  # Refused: nothing was done, and each ID is checked again before its use.
         label = action if action != "expand" else ("expand" if value else "collapse")
-        change, note = await self._after(binding, before)
+        change, note = await self._after(binding, before, _kind(action, value))
+        picture, note = await self._unsaid(eyes, binding.hwnd, change, note)
+        stale = change is None
         return ActionResult(
-            action=label, method=method, snapshot_stale=change is None, now=change, note=note
+            action=label,
+            method=method,
+            snapshot_stale=stale,
+            now=change,
+            note=note,
+            picture=picture,
         )
+
+    @contextlib.asynccontextmanager
+    async def _watching(self, hwnd: int) -> AsyncIterator[Any]:
+        """Eyes for one approved action, in a window that the model already sees in pictures."""
+        eyes = None
+        if self._looked is not None and self._looked.hwnd == hwnd and self.sends_pictures():
+            eyes = await self._worker.call(lambda b: self._open_eyes(b, hwnd), self._act_s)
+        try:
+            yield eyes
+        finally:
+            if eyes is not None:
+                with contextlib.suppress(DesktopError):
+                    await self._worker.call(lambda b: eyes.close(), self._act_s)
+
+    async def _unsaid(
+        self, eyes: Any, hwnd: int, change: Change | None, note: str | None
+    ) -> tuple[Picture | None, str | None]:
+        """Controls first: only when they say nothing about the effect is it looked for."""
+        if eyes is None or note is not None or change is None:
+            return None, note
+        if change.changed or change.gone or change.opened or change.new_windows:
+            return None, note
+        return await self._changed_part(eyes, hwnd)
 
     async def steps(self, steps: tuple[Step, ...]) -> StepsResult:
         """D193: a short list that was approved as a whole. Every element is checked before the
         first step and again right before its own; the first surprise ends the list."""
+        async with self._watching(steps[0].binding.hwnd) as eyes:
+            return await self._steps(steps, eyes)
+
+    async def _steps(self, steps: tuple[Step, ...], eyes: Any) -> StepsResult:
         first = steps[0].binding
 
         def check(b: DesktopBackend) -> None:
             self._free(b)
-            nodes = b.tree(first.hwnd, MAX_NODES, MAX_DEPTH).nodes
             for step in steps:
-                self._recheck(b, step.binding, enabled=step is steps[0], nodes=nodes)
+                self._recheck(b, step.binding, enabled=step is steps[0])
 
         await self._worker.call(check, self._act_s)
+        surprise = False
         ran, stopped, before = 0, None, await self._start(first, steps[0].action, steps[0].value)
+        try:
+            touched = await self._worker.call(_begun, self._act_s)
+        except BaseException:
+            await self._quiet(first, on=False)
+            raise
         used: set[RuntimeId] = set()
         for step in steps:
             try:
                 if ran:
-                    await self._calm(first.hwnd, step.action in _MOUSE)
+                    await self._alone(step, touched)
                 again = step.binding.runtime_id in used
                 await self._do(step.binding, step.action, step.value, still=not ran, again=again)
             except DesktopError as exc:
                 was = "may or may not have been done" if exc.code in _UNSURE else "was not done"
                 if not ran:
-                    self._invalidate(first.snapshot)
+                    await self._quiet(first, on=False)
+                    if exc.code in _UNSURE:
+                        self._invalidate(first.snapshot)
                     raise DesktopError(exc.code, f"Step 1 {was}, and no other: {exc}") from None
                 stopped = f"Step {ran + 1} {was}: {exc}"
                 break
             except BaseException:
                 self._invalidate(first.snapshot)
+                await self._quiet(first, on=False)
                 raise
             ran += 1
             used.add(step.binding.runtime_id)
+            if (other := await self._went_elsewhere(step)) is not None:
+                surprise = True
+                stopped = f"After step {ran}: {other}"
+                break
             if ran < len(steps):
-                opened = await self._opened(first, before)
+                opened, _ = await self._opened(first, before)
                 if opened:
                     stopped = f"After step {ran} a new window opened: {opened[0]}"
                     break
-        change, note = await self._after(first, before)
+        last = steps[max(0, ran - 1)]
+        change, note = await self._after(first, before, _kind(last.action, last.value))
+        picture, note = await self._unsaid(eyes, first.hwnd, change, note)
         return StepsResult(
-            done=ran == len(steps),
+            done=ran == len(steps) and not surprise,
             ran=ran,
             of=len(steps),
             stopped=stopped,
             snapshot_stale=change is None,
             now=change,
             note=note,
+            picture=picture,
         )
+
+    async def _went_elsewhere(self, step: Step) -> str | None:
+        """D211: the card said which control gets the text. When another one has it now, the
+        list ends, the person hears of it, and the app's own undo is offered."""
+        typed = _typed(step)
+        if typed is None or step.binding.role == "window":
+            return None
+        binding = step.binding
+
+        def job(b: DesktopBackend) -> str | None:
+            node = b.find(binding.hwnd, binding.runtime_id)
+            if node is None or typed in _flat(node.text) or typed in _flat(node.name):
+                return None
+            for other in b.tree(binding.hwnd, MAX_NODES, MAX_DEPTH).nodes:
+                if other.runtime_id == binding.runtime_id or typed not in _flat(other.text):
+                    continue
+                known = next(
+                    (e for e in self._elements.values() if e.runtime_id == other.runtime_id), None
+                )
+                # A new field that has the focus took it; a new line of text only repeats it.
+                took = other.focused and "value" in other.actions
+                # Inside each other they are the same text; one that had it before is no surprise.
+                before = took if known is None else typed not in _flat(known.text)
+                if not before or _nested(binding, other):
+                    continue
+                return f'{other.role} "{clean(other.name, 60)}"'
+            return None
+
+        try:
+            place = await self._worker.call(job, self._observe_s)
+        except DesktopError:
+            return None
+        if place is None:
+            return None
+        return (
+            f"the text went into {place} and not into the control that the card named. Nothing "
+            "more was done. Tell the person, and offer to undo it in the app with {CTRL+Z}"
+        )
+
+    async def _alone(self, step: Step, touched: int | None) -> None:
+        """Between two steps: when the person began to do something, nothing more is done. Before
+        the first step Zoro waits for a pause; here the person has seen it work and stepped in."""
+        hwnd, mouse = step.binding.hwnd, _uses_mouse(step)
+
+        def job(b: DesktopBackend) -> bool:
+            if not (mouse or b.foreground() == hwnd):
+                return False  # They work in another window, and Zoro does not disturb it.
+            return _begun(b) != touched or not b.quiet(0.6)
+
+        if await self._worker.call(job, self._act_s):
+            raise DesktopError(
+                "desktop_person_active", "You used the mouse or keyboard, so Zoro stopped"
+            )
+
+    async def _run[T](self, job: Callable[[DesktopBackend], T]) -> T:
+        """An acting job. When it is stopped or takes too long, keys and mouse moves that were not
+        sent yet are not sent any more."""
+        stop = threading.Event()
+
+        def guarded(b: DesktopBackend) -> T:
+            if hasattr(b, "stopped"):
+                b.stopped = stop
+            return job(b)
+
+        try:
+            return await self._worker.call(guarded, self._act_s)
+        except BaseException:
+            stop.set()
+            raise
 
     async def _do(
         self,
@@ -850,7 +1145,7 @@ class DesktopController:
     ) -> Method:
         job = self._job(binding, action, value, still, again)
         if not (isinstance(value, Scroll) and value.to_end):
-            return await self._worker.call(job, self._act_s)
+            return await self._run(job)
         last, pointer = None, None
 
         def round_(b: DesktopBackend) -> tuple[Any, Any]:
@@ -865,7 +1160,7 @@ class DesktopController:
             return b.tree(binding.hwnd, MAX_NODES, MAX_DEPTH).nodes
 
         for _ in range(60):  # Each round is a job of its own, so that a stop is a stop.
-            now, pointer = await self._worker.call(round_, self._act_s)
+            now, pointer = await self._run(round_)
             await asyncio.sleep(0.03)
             for _ in range(4):  # Long lists load their next part a moment later.
                 if now != last:
@@ -882,22 +1177,53 @@ class DesktopController:
         await self._calm(binding.hwnd, action in _MOUSE or _needs_click(binding, action))
 
         def job(b: DesktopBackend) -> _Before:
+            hold = getattr(b, "hold_focus", None)
+            if hold is not None and action != "show" and b.foreground() != binding.hwnd:
+                hold(binding.hwnd, True)
             return _Before(frozenset(w.hwnd for w in b.windows(MAX_WINDOWS)), b.watch(binding.hwnd))
 
-        return await self._worker.call(job, self._act_s)
+        try:
+            return await self._worker.call(job, self._act_s)
+        except BaseException:
+            await self._quiet(binding, on=False)
+            raise
 
-    async def _opened(self, binding: ElementBinding, before: "_Before") -> list[str]:
-        def job(b: DesktopBackend) -> list[str]:
-            return [
-                clean(w.title, TITLE_CHARS) or w.process
+    async def _quiet(self, binding: ElementBinding, on: bool) -> None:
+        """D207: whether new windows of that app may take the focus again."""
+
+        def job(b: DesktopBackend) -> None:
+            hold = getattr(b, "hold_focus", None)
+            if hold is not None:
+                hold(binding.hwnd, on)
+
+        with contextlib.suppress(DesktopError):
+            await self._worker.call(job, self._act_s)
+
+    async def _opened(
+        self, binding: ElementBinding, before: "_Before"
+    ) -> tuple[list[str], list[str]]:
+        def job(b: DesktopBackend) -> tuple[list[str], list[str]]:
+            new = [
+                w
                 for w in b.windows(MAX_WINDOWS)
                 if w.hwnd not in before.windows and w.pid == binding.pid
             ]
+            names = [clean(w.title, TITLE_CHARS) or w.process for w in new]
+            return names, [self._window_id(w) for w in new]
 
         return await self._worker.call(job, self._act_s)
 
     async def _after(
-        self, binding: ElementBinding, before: "_Before"
+        self, binding: ElementBinding, before: "_Before", action: str = "invoke"
+    ) -> tuple[Change | None, str | None]:
+        try:
+            return await self._seen_after(binding, before, action)
+        finally:
+            if before.view[0] != binding.hwnd:
+                await self._quiet(binding, on=False)
+
+    async def _seen_after(
+        self, binding: ElementBinding, before: "_Before", action: str
     ) -> tuple[Change | None, str | None]:
         """Read the window once it has settled. The action is done: a problem here only means that
         the model has to observe by itself."""
@@ -912,30 +1238,82 @@ class DesktopController:
             tree = b.tree(window.hwnd, MAX_NODES, MAX_DEPTH)
             return window, tree, b.monitors()[:MAX_MONITORS]
 
+        def quick(b: DesktopBackend) -> tuple[RawWindow, RawTree, list[Monitor]] | None:
+            """D202: the app itself says what changed, and only that is read again."""
+            window = b.window(binding.hwnd)
+            if window is None or window.pid != binding.pid:
+                return None
+            self._admit(b, window)
+            # Only when nothing happens is it waited for. A hidden window works more slowly.
+            patience = 0.35 if b.foreground() == binding.hwnd else 1.0
+            after: Any = getattr(b, "after")  # noqa: B009  # Only where `hears` is true.
+            # What opens a whole new view says so in several goes.
+            rest = 0.15 if action in ("double_click", "select", "open_keys") else 0.03
+            tree = after(window.hwnd, MAX_NODES, MAX_DEPTH, before.windows, patience, rest)
+            window = b.window(binding.hwnd)  # Its title may be another one now.
+            return (window, tree, b.monitors()[:MAX_MONITORS]) if window is not None else None
+
         try:
             last, end = None, asyncio.get_running_loop().time() + 1.2
+            hears = await self._worker.call(lambda b: getattr(b, "hears", False), self._observe_s)
             while True:  # Act or wait: until two readings are the same.
+                if hears:
+                    seen = await self._worker.call(quick, self._observe_s)
+                    if seen is None:
+                        return await self._closed(binding, before)
+                    break
                 await asyncio.sleep(0.06)
                 seen = await self._worker.call(read, self._observe_s)
                 if seen is None:
-                    self._invalidate(binding.snapshot)
-                    return None, "The window closed"
+                    return await self._closed(binding, before)
                 if (last is not None and last[1] == seen[1]) or (
                     asyncio.get_running_loop().time() > end
                 ):
                     break
                 last = seen
             change = self._compare(binding.snapshot, *seen)
-            change.new_windows = await self._opened(binding, before)
+            opened, ids = await self._opened(binding, before)
+            change.new_windows = opened
             front, workspace, _ = await self._worker.call(
                 lambda b: b.watch(binding.hwnd), self._observe_s
             )
+            if len(ids) == 1:
+                try:
+                    change.opened = await self.observe(ids[0])
+                    change.changed, change.gone, change.more = [], [], False
+                except DesktopError:
+                    pass  # It is named; the model can ask for it.
         except DesktopError:
             self._invalidate(binding.snapshot)
             return None, None
         moved = before.view[0] != binding.hwnd and (front, workspace) != before.view[:2]
-        came = moved and front == binding.hwnd
+        came = moved and front in {binding.hwnd, *self._hwnds(ids)}
+        if came and before.view[0]:
+            # The person was somewhere else: what they type belongs there.
+            def back(b: DesktopBackend) -> bool:
+                return b.background() and b.focus_window(before.view[0])
+
+            with contextlib.suppress(DesktopError):
+                if await self._worker.call(back, self._act_s):
+                    return change, "The app came to the front; Zoro put the person's window back"
         return change, "The app came to the front by itself" if came else None
+
+    def _hwnds(self, ids: list[str]) -> set[int]:
+        return {self._windows[i].hwnd for i in ids if i in self._windows}
+
+    async def _closed(
+        self, binding: ElementBinding, before: "_Before"
+    ) -> tuple[Change | None, str | None]:
+        """The window is gone, as after OK in a dialog: go on in the one that the app has now."""
+        self._invalidate(binding.snapshot)
+
+        def job(b: DesktopBackend) -> list[str]:
+            return [self._window_id(w) for w in b.windows(MAX_WINDOWS) if w.pid == binding.pid]
+
+        with contextlib.suppress(DesktopError):
+            if ids := await self._worker.call(job, self._observe_s):
+                return Change(opened=await self.observe(ids[0])), "The window closed"
+        return None, "The window closed"
 
     def _job(
         self,
@@ -950,11 +1328,20 @@ class DesktopController:
             from zoro.desktop.keys import parse_keys
 
             strokes = parse_keys(str(value))
+            if sys.platform == "win32" and any(kind == "chord" for kind, _ in strokes):
+                raise DesktopError("desktop_no_pattern", "Shortcuts do not work on Windows yet")
 
         def job(b: DesktopBackend) -> Method:
             self._free(b)
             node = self._recheck(b, binding, still=still, again=again)
             hwnd, rid = binding.hwnd, binding.runtime_id
+            if b.foreground() != hwnd and _opens_menu(node, action, value, strokes):
+                raise DesktopError(
+                    "desktop_not_foreground",
+                    "An open menu would take the keyboard from the person, who works in another "
+                    "window. Use a shortcut such as {CTRL+S}, a button without a menu, or an entry "
+                    "that is already listed. Else focus this window first and say so",
+                )
             if action in _MOUSE:
                 self._mouse(b, binding, node, action, value, still)
                 return "input"
@@ -972,11 +1359,8 @@ class DesktopController:
                 if node.password:
                     raise DesktopError("desktop_password_field", "Zoro never types passwords")
                 if b.foreground() != hwnd and b.background():
-                    if "value" in node.actions:
-                        raise DesktopError(
-                            "desktop_not_foreground",
-                            "Use set_text for this field, or focus the window first",
-                        )
+                    if node.role != "window":
+                        b.focus_element(hwnd, rid)  # Inside the app; the person sees nothing.
                     self._keys_land(b, binding, strokes)
                     self._keys_stay(b, hwnd, strokes)
                     b.keys_to(hwnd, strokes)
@@ -984,7 +1368,11 @@ class DesktopController:
                 self._keys_stay(b, hwnd, strokes)
                 if node.role == "window":  # An app that takes keys but shows no field.
                     self._keys_land(b, binding, strokes)
-                    b.keys_to(hwnd, strokes)
+                    if b.foreground() == hwnd and hasattr(b, "began"):
+                        keys: Any = b.keys
+                        keys(strokes, True)
+                    else:
+                        b.keys_to(hwnd, strokes)
                     return "input"
                 if (
                     not b.focus_element(hwnd, rid)
@@ -992,7 +1380,9 @@ class DesktopController:
                     or b.foreground() != hwnd
                 ):
                     raise DesktopError(
-                        "desktop_focus_refused", "The element did not take the keyboard focus"
+                        "desktop_focus_refused",
+                        "The element did not take the keyboard focus. Press or double-click it "
+                        "first, or send the keys to the window element",
                     )
                 b.keys(strokes)
                 return "input"
@@ -1087,8 +1477,8 @@ class DesktopController:
 
     @staticmethod
     def _keys_stay(b: DesktopBackend, hwnd: int, strokes: tuple[Stroke, ...]) -> None:
-        """Tab and the arrows move the focus. What is typed or pressed after them could land in a
-        password field or on a payment."""
+        """Tab and most shortcuts can move the focus. What is typed or pressed after them could
+        land in a password field or on a payment."""
         from zoro.desktop.keys import moves_on
 
         if not moves_on(strokes):
@@ -1097,12 +1487,12 @@ class DesktopController:
         if any(n.password for n in tree.nodes) or {"nodes", "depth"} & set(tree.truncated):
             raise DesktopError(
                 "desktop_password_field",
-                "After Tab the keys could go to a password field. Fill each field by its own ID",
+                "After that key the rest could go to a password field. Fill each field by its ID",
             )
         if any(FINANCIAL.search(n.name) for n in tree.nodes):
             raise DesktopError(
                 "desktop_financial_blocked",
-                "After Tab the keys could press a purchase or payment. Use the elements' own IDs",
+                "After that key the rest could press a payment. Use the elements' own IDs",
             )
 
     def _invalidate(self, snapshot: int) -> None:
@@ -1235,7 +1625,8 @@ def _content(tree: RawTree) -> list[tuple[Any, ...]]:
 
 
 def _facts(view: ElementView) -> tuple[Any, ...]:
-    return view.role, view.name, tuple(view.state), tuple(view.actions)
+    state = tuple(s for s in view.state if s != "focused")
+    return view.role, view.name, state, tuple(view.actions), view.text
 
 
 def _view(element_id: str, node: RawNode, monitors: list[Monitor]) -> ElementView:
@@ -1254,7 +1645,17 @@ def _view(element_id: str, node: RawNode, monitors: list[Monitor]) -> ElementVie
         monitor=monitor_for(node.rect, monitors),
         depth=node.depth,
         actions=[a for a in node.actions if a in _ACTIONS],
+        text="" if node.password else _clean_block(node.text).strip(),
     )
+
+
+def _opens_menu(node: RawNode, action: str, value: Value, strokes: tuple[Stroke, ...] = ()) -> bool:
+    """D215: a menu gets the keyboard as soon as it is open, also in a window in the background."""
+    if action == "send_keys":
+        return any(s in (("vk", 0x79), ("chord", "SHIFT+F10")) for s in strokes)
+    if action not in ("invoke", "toggle") and not (action == "expand" and value):
+        return False
+    return node.popup or node.role in ("menu", "combobox")
 
 
 def _switched(states: tuple[str, ...]) -> tuple[str, ...]:
@@ -1266,10 +1667,9 @@ def _twins(nodes: tuple[RawNode, ...]) -> frozenset[tuple[str, str]]:
     return frozenset(key for key, count in many.items() if count > 1)
 
 
-def _near(node: RawNode, nodes: tuple[RawNode, ...]) -> tuple[str, ...]:
-    """The texts in the same row of the window as this control, from left to right."""
+def _beside(node: RawNode, nodes: tuple[RawNode, ...]) -> list[RawNode]:
     if node.popup or not node.actions:
-        return ()
+        return []
     middle, tall = (node.rect[1] + node.rect[3]) // 2, node.rect[3] - node.rect[1]
     row = [
         n
@@ -1282,7 +1682,74 @@ def _near(node: RawNode, nodes: tuple[RawNode, ...]) -> tuple[str, ...]:
         and n.rect[3] - n.rect[1] <= max(80, 3 * tall)
     ]
     row.sort(key=lambda n: (n.rect[0], n.rect[1], n.name))
-    return tuple(clean(n.name, 60) for n in row[:6])
+    return row[:6]
+
+
+def _near(node: RawNode, nodes: tuple[RawNode, ...]) -> tuple[str, ...]:
+    """The texts in the same row of the window as this control, from left to right."""
+    return tuple(clean(n.name, 60) for n in _beside(node, nodes))
+
+
+def _worth(nodes: tuple[RawNode, ...]) -> list[RawNode]:
+    """Without what says nothing and cannot be used: empty boxes, lines, and a text that only
+    repeats the control around it."""
+    out: list[RawNode] = []
+    named: list[tuple[int, str]] = []  # Depth and name of each control around this one.
+    for node in nodes:
+        while named and named[-1][0] >= node.depth:
+            named.pop()
+        if not node.name and not node.text and named and node.role in ("image", "group"):
+            continue  # The picture in a button is pressed with the button.
+        useful = set(node.actions) - {"text"}
+        says = bool(clean(node.name, NAME_CHARS)) or bool(clean(node.text, NAME_CHARS))
+        around = named[-1][1] if named else None
+        if useful and node.name:
+            named.append((node.depth, node.name))
+        if node.role in _SILENT and not (useful and node.name):
+            continue
+        if node.role in _BOXES and not says and not useful:
+            continue
+        if node.role in ("text", "image", "statusbar") and not says and not useful:
+            continue
+        if around is not None and node.name == around and node.role in ("text", "image"):
+            continue
+        out.append(node)
+    return out
+
+
+def _cost(view: ElementView) -> int:
+    """About as many bytes as its line for the model has."""
+    state = sum(len(s) + 1 for s in view.state if s != "enabled")
+    names = len(view.name.encode()) + len(view.text.encode()) + len(view.automation_id)
+    return 14 + len(view.role) + names + state + 6 * len(view.actions)
+
+
+def _rank(node: RawNode, tools: bool) -> int:
+    """What is kept when not everything fits: first what the work is about, then what is around."""
+    if node.focused or node.popup or node.role in ("window", "alert", "dialog"):
+        return 0
+    if node.text or node.role in _CONTENT:
+        return 1
+    return 3 if tools else 2
+
+
+def _chosen(nodes: list[RawNode], costs: list[int], most: int) -> set[int]:
+    """The numbers of the controls that fit into the budget."""
+    bars: list[int] = []
+    order = []
+    for number, node in enumerate(nodes):
+        while bars and bars[-1] >= node.depth:
+            bars.pop()
+        order.append((_rank(node, bool(bars)), number))
+        if node.role == "toolbar":
+            bars.append(node.depth)
+    kept, used = set[int](), 0
+    for _, number in sorted(order):
+        if used + costs[number] > most:
+            continue
+        used += costs[number]
+        kept.add(number)
+    return kept
 
 
 def _bind(
@@ -1309,9 +1776,51 @@ def _bind(
         actions=node.actions,
         popup=node.popup,
         states=node.states,
+        text=node.text,
         near=_near(node, nodes),
+        near_ids=tuple(n.runtime_id for n in _beside(node, nodes)),
         twin=(node.role, node.name) in twins,
     )
+
+
+def _begun(b: DesktopBackend) -> int | None:
+    """How often the person began to use the mouse or keyboard; None where nobody can tell."""
+    began = getattr(b, "began", None)
+    return int(began()) if began is not None else None
+
+
+def _kind(action: str, value: Value) -> str:
+    """Keys that press something can open a new view; plain letters cannot."""
+    from zoro.desktop.keys import parse_keys, presses
+
+    return "open_keys" if action == "send_keys" and presses(parse_keys(str(value))) else action
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _typed(step: Step) -> str | None:
+    """The plain text that a step writes, when it is long enough to be told apart."""
+    if step.action == "set_text":
+        text = str(step.value)
+    elif step.action == "send_keys":
+        text = str(step.value)
+        if "{" in text.replace("{{", "").replace("}}", ""):
+            return None  # Keys that move or delete: the text may be anywhere by then.
+        text = text.replace("{{", "{").replace("}}", "}")
+    else:
+        return None
+    return flat if len(flat := _flat(text)) >= 4 else None
+
+
+def _nested(binding: ElementBinding, other: RawNode) -> bool:
+    a, b = binding.runtime_id[:-1], other.runtime_id[:-1]
+    return a != b and (a[: len(b)] == b or b[: len(a)] == a)
+
+
+def _uses_mouse(step: Step) -> bool:
+    return step.action in _MOUSE or _needs_click(step.binding, step.action)
 
 
 def _needs_click(binding: ElementBinding, action: str) -> bool:
@@ -1320,6 +1829,15 @@ def _needs_click(binding: ElementBinding, action: str) -> bool:
 
 def _common(a: Rect, b: Rect) -> Rect:
     return max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+
+
+def _with_edge(part: Rect, full: tuple[int, int]) -> Rect:
+    """The changed part with something around it, or nobody can tell where it is."""
+    width, height = max(320, part[2] - part[0] + 64), max(200, part[3] - part[1] + 64)
+    x, y = (part[0] + part[2]) // 2, (part[1] + part[3]) // 2
+    left = max(0, min(x - width // 2, full[0] - width))
+    top = max(0, min(y - height // 2, full[1] - height))
+    return left, top, min(full[0], left + width), min(full[1], top + height)
 
 
 def _around(view: View, x: int, y: int) -> bytes:
@@ -1345,10 +1863,23 @@ def marked(view: View, x: int, y: int) -> bytes:
     return pictures.png(width, height, pictures.mark(width, height, pixels, x - box[0], y - box[1]))
 
 
+_SILENT = frozenset({"separator", "scrollbar", "ruler", "splitpane", "layeredpane", "viewport"})
+_BOXES = frozenset(
+    {"panel", "pane", "group", "section", "filler", "toolbar", "menubar", "statusbar", "rootpane"}
+    | {"scrollpane", "tab", "list", "tree", "form", "landmark", "custom", "unknown", "combobox"}
+)
+_CONTENT = frozenset(
+    {"edit", "listitem", "dataitem", "treeitem", "table", "document", "tabitem", "checkbox"}
+    | {"radiobutton", "combobox", "spinner", "slider", "hyperlink", "heading"}
+)
+_DRAWN = frozenset({"canvas", "image", "drawingarea", "document", "panel", "custom", "window"})
 ZOOM_SIZE = (320, 200)
+NEAR = 32  # Points of the screen between two answers that mean the same place (D209).
 _MOUSE = {"right_click": "right", "double_click": "double", "drag": "drag", "scroll": "scroll"}
 _WORDS = frozenset({"text", "listitem", "dataitem", "treeitem", "hyperlink", "group"})
 _UNSURE = frozenset({"desktop_action_failed", "desktop_timeout"})  # It may have happened.
 _BY_PATTERN = frozenset({"select", "toggle", "expand"})
+_OPENS = frozenset({"invoke", "expand", "send_keys", "right_click", "double_click"})
+_OPENERS = frozenset({"menu", "menuitem", "window", "listitem", "dataitem", "document"})
 _STATES = frozenset({"on", "off", "mixed", "expanded", "collapsed", "selected"})
 _ACTIONS = frozenset({"invoke", "value", "toggle", "select", "expand", "text"})

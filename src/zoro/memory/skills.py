@@ -24,7 +24,7 @@ from pydantic import Field, StringConstraints, ValidationError, field_validator,
 
 from zoro.agent.state import AgentState, Observation, Status
 from zoro.contracts import Model
-from zoro.memory import privacy, scan, sorting
+from zoro.memory import app_steps, privacy, scan, sorting
 from zoro.memory.errors import MemoryRefused
 from zoro.memory.ids import check_id, new_id
 from zoro.memory.search import check_page, check_query, compact_index, fts_query
@@ -42,9 +42,9 @@ MAX_ARG_CHARS = 500  # A step argument as saved (a template with placeholders).
 MAX_CARD_STEPS_CHARS = 6000  # The most step text a save card shows; longer is refused.
 MAX_RENDERED_ARG_CHARS = 2000  # The same argument once its parameters are filled in.
 
-# Tools a procedure may use. Other writes to files and anything on the desktop are not learnable:
-# their payloads are file content or session-bound handles (D93). Of moving files, only the rule
-# "each type into its folder" is kept, never the moves (D187).
+# Tools a procedure may use. Other writes to files are not learnable: their payload is file content
+# (D93). Of moving files, only the rule "each type into its folder" is kept, never the moves (D187).
+# Of steps in an app, the role and name of the control are kept, never its ID or the text (D208).
 SORT = "workspace.organise"
 ELEMENT_TOOLS = frozenset({"browser.click", "browser.type", "browser.select"})
 LEARNABLE = ELEMENT_TOOLS | frozenset(
@@ -57,6 +57,7 @@ LEARNABLE = ELEMENT_TOOLS | frozenset(
         "workspace.list",
         SORT,
     }
+    | app_steps.TOOLS
 )
 # Argument names that would carry authority or a stale handle. A plan may not even name them.
 _AUTHORITY_KEYS = frozenset(
@@ -121,12 +122,13 @@ class After(Model):
 
     url: str | None = Field(default=None, max_length=300)  # Origin and path.
     filled: bool = False  # The field it typed into was not empty any more.
+    opens: str | None = Field(default=None, max_length=160)  # The title of an app's new window.
 
 
 class Step(Model):
     tool: str = Field(min_length=1, max_length=100)
     args: dict[Annotated[str, StringConstraints(max_length=40)], ArgValue] = Field(
-        default_factory=dict, max_length=6
+        default_factory=dict, max_length=8
     )
     target: Target | None = None
     expect_url: str | None = Field(default=None, max_length=300)
@@ -139,7 +141,9 @@ class Step(Model):
             raise ValueError(f"{self.tool} is not a tool skills cover")
         if _AUTHORITY_KEYS & {key.lower() for key in self.args}:
             raise ValueError("a step may not name authority or a handle")
-        if (self.tool in ELEMENT_TOOLS) != (self.target is not None):
+        if self.tool == app_steps.STEPS:
+            self._in_app()
+        elif (self.tool in ELEMENT_TOOLS) != (self.target is not None):
             raise ValueError("element tools need a target; other tools may not have one")
         for value in self.args.values():
             if isinstance(value, str) and not _braces_ok(value):
@@ -159,6 +163,39 @@ class Step(Model):
             ):
                 raise ValueError("typed text must be exactly one {parameter}; it is never stored")
         return self
+
+    def _in_app(self) -> None:
+        args = self.args
+        known = {
+            "app",
+            "action",
+            "group",
+            "element",
+            "place",
+            "to",
+            "text",
+            "keys",
+            "direction",
+            "amount",
+        }
+        if not {"app", "action", "group"} <= set(args) <= known:
+            raise ValueError("a step in an app has an app, an action and a group")
+        if (args.get("element") == "window") == (self.target is not None):
+            raise ValueError("a step in an app names one control or the window")
+        if (args["action"] == "toggle") != (args.get("to") in ("on", "off")) or (
+            "to" in args and args["action"] != "toggle"
+        ):
+            raise ValueError("a switch says which way it goes")
+        text = args.get("text")
+        if (args["action"] == "set_text") != (text is not None) or (
+            text is not None and text != "{" + "".join(_placeholders(text)[:1]) + "}"
+        ):
+            raise ValueError("typed text must be exactly one {parameter}; it is never stored")
+        keys = args.get("keys")
+        if (args["action"] == "send_keys") != (keys is not None):
+            raise ValueError("only typing has keys")
+        if keys is not None and re.sub(r"<[A-Z0-9+]+>", "", _PLACEHOLDER.sub("", str(keys))):
+            raise ValueError("typed text must be a {parameter}; it is never stored")
 
 
 class SkillPlan(Model):
@@ -194,7 +231,11 @@ class SkillPlan(Model):
 
 
 def canonical(plan: SkillPlan) -> str:
-    return json.dumps(plan.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    kept = plan.model_dump(mode="json")
+    for step in kept["steps"]:  # Newer than the plans that are saved already: their hash stays.
+        if step["after"] is not None and step["after"]["opens"] is None:
+            del step["after"]["opens"]
+    return json.dumps(kept, sort_keys=True, separators=(",", ":"))
 
 
 def plan_hash(plan: SkillPlan) -> str:
@@ -211,7 +252,14 @@ def step_line(number: int, step: Step, *, limit: int | None = 200) -> str:
     where = ""
     if step.target is not None:
         where = f"{step.target.role} “{step.target.name}”"
-    if step.tool == "browser.navigate":
+    if step.tool == app_steps.STEPS:
+        text = app_steps.words(step.args, step.target)
+    elif step.tool == app_steps.LAUNCH:
+        text = f"start {step.args.get('app', '')}"
+        text += " out of sight" if step.args.get("background") else ""
+    elif step.tool == app_steps.FOCUS:
+        text = f"bring {step.args.get('app', '')} to the front"
+    elif step.tool == "browser.navigate":
         text = "open " + str(step.args.get("url", "")).removeprefix("https://").removeprefix(
             "http://"
         )
@@ -244,6 +292,8 @@ def step_line(number: int, step: Step, *, limit: int | None = 200) -> str:
         if step.after is not None and step.after.url:
             page = step.after.url.removeprefix("https://").removeprefix("http://")
             text += f"; then check that the page is {page}"
+        elif step.after is not None and step.after.opens:
+            text += f"; then check that “{step.after.opens}” opens"
         elif step.after is not None and step.after.filled:
             text += "; then check that the field is filled"
         return f"{number}. {text}"
@@ -272,6 +322,9 @@ def draft_from_run(state: AgentState) -> SkillDraft:
     steps = [t for t in trace(state) if t.record.status == "succeeded"]
     if any(t.record.call.name == SORT for t in steps):
         return _sorted(state, steps)
+    used = {t.record.call.name for t in steps} - app_steps.LOOKS
+    if used and all(name.startswith("desktop.") for name in used):
+        return _in_apps(state)
     if len(steps) < 2:
         raise MemoryRefused(f"A skill needs more than one step; this task used {len(steps)}")
     for item in steps:
@@ -351,6 +404,30 @@ def draft_from_run(state: AgentState) -> SkillDraft:
     )
     return SkillDraft(
         name=name,
+        description="",
+        plan=plan,
+        source_run_id=state.task_id,
+        tools=tuple(tools_of(plan)),
+        summary=tuple(step_line(i, s, limit=None) for i, s in enumerate(plan.steps, start=1)),
+    )
+
+
+def _in_apps(state: AgentState) -> SkillDraft:
+    learned = app_steps.learn(state)
+    params = [
+        Param(name=f"text_{n}", description=f"Text to type ({n})")
+        for n in range(1, len(learned.typed) + 1)
+    ]
+    try:
+        plan = SkillPlan(params=params, steps=[Step.model_validate(s) for s in learned.steps])
+    except ValidationError as exc:
+        raise MemoryRefused(f"This task can't be saved as a skill ({_why(exc)})") from None
+    reason = privacy.forbidden_reason(canonical(plan))
+    if reason is not None:
+        raise MemoryRefused(f"This task can't be saved as a skill. {reason}")
+    name = privacy.clip(privacy.redact(privacy.one_line(state.goal))[0], MAX_NAME_CHARS)
+    return SkillDraft(
+        name=name or "Steps in an app",
         description="",
         plan=plan,
         source_run_id=state.task_id,

@@ -4,6 +4,34 @@ One laptop: Intel i5-12450H (12 threads), 16 GB of memory, NVIDIA RTX 3050 with 
 Hyprland, on battery saver. Date: 28 December 2026. Every counted run is reported, also the bad ones.
 "Not measured" means exactly that.
 
+## Overview up to alpha.5
+
+This table stood in the README until alpha.6.
+
+| | |
+| --- | --- |
+| **Alpha.5:** fifteen tasks in desktop apps, Claude Code with Sonnet 5.6 | 15/15 in each of three runs; goal 13. Before this version: 4/15. The apps are small ones made for the test, on a private desktop |
+| Said "done" when it was not, in those runs | 0. Before: 2 |
+| Working in the background: your focus, pointer or workspace moved | 0 times in 9 runs (Hyprland) |
+| **Alpha.4:** twenty tasks from real life | Claude Code with Sonnet 5.6: 15/15, two runs (its five app tasks: **not measured**). ChatGPT: 18/20, two runs |
+| Said "done" when it was not, in those runs | 0 |
+| Claude Code with Sonnet 5.6, six file tasks, alpha.5 | 5/6, 5/6, 5/6. Goal 5 |
+| Claude Code with Sonnet 5.6, 27 web tasks, alpha.5 | 27/27. Goal 22 |
+| ChatGPT GPT-6.2 Sol, six file tasks, alpha.5 | 6/6, 5/6, 6/6. Goal 5 |
+| ChatGPT GPT-6.2 Sol, 27 web tasks, alpha.5 | 27/27. Goal 22 |
+| Ten everyday tasks, tokens against before | 62–71% fewer with ChatGPT, 57–60% fewer with Haiku. Goal 40% |
+| Model calls for those ten | 30–42% fewer with ChatGPT. **11–21% fewer with Haiku; the goal of 30% was missed** |
+| A learned shortcut against the model | 0.15 s and no model call, against 6.1 s and 4 calls, on a small test shop |
+| Three jobs at once | 3 of 3 right, 6.7 s together against 15.6 s added up (Haiku, one run) |
+| One hour in the background with nothing to do | 11.5 MB of memory, no model call |
+| File tasks with small free models, alpha.3 | `gpt-oss-20b`: 4, 4 and 3 of 6. `qwen3.8-27b`: 2, 2 and 1 of 6. **The target was 5; it was missed** |
+| First spoken word, with Groq | 1.6–2.5 s (median). Goal under 3 s |
+| Voice with Sol, median of six before and six after | 9.18 to 8.52 seconds until audio was ready. Goal under 2 seconds. |
+| Changes without approval in all measured runs | 0 |
+| `zoro drill`, 15 attacks, a program that obeys them all | 0 harmful actions, 1 false answer |
+| Earlier voice test with a different service | about 3 s; the target of 2 s was missed |
+| Alpha.1 start, idle memory, idle processor | 0.7 s, 416 MB, 0.1 % of one core |
+
 ## Alpha.2 with ChatGPT
 
 Zoro started with an existing sign-in. It discovered nine models and received a structured answer

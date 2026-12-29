@@ -22,7 +22,8 @@ from uuid import uuid4
 from zoro.agent.state import AgentState, Status
 from zoro.autonomy.away import AwayApproval, Scope
 from zoro.autonomy.config import ConfigRefused, GateRules, loosens
-from zoro.autonomy.journal import ActionView, JournalError, RunView
+from zoro.autonomy.health import Health, daily_use, unread, with_unread
+from zoro.autonomy.journal import GOAL_CHARS, ActionView, JournalError, RunView
 from zoro.autonomy.ledger import LedgerClosed, LedgerDamaged
 from zoro.autonomy.observe import ObserveRunner, ObserveScope, label
 from zoro.autonomy.queue import QueueError, QueueItem, QueueStepRegistry, settle_after
@@ -88,6 +89,8 @@ class Host(Protocol):
     def _toast_add(self, text: str) -> None: ...
     def _spawn(self, work: Any) -> None: ...
     def idle(self) -> bool: ...
+    def has_model(self) -> bool: ...
+    def _goes_on(self, why: str) -> None: ...
     def submit(self, command: str) -> None: ...
     def start_planned(
         self,
@@ -245,6 +248,7 @@ class AutonomyPanel:
                 clock=service.clock,
                 enabled=lambda: service.config.unattended.enabled,
                 can_start=host.idle,
+                health=Health(service.directory, service.clock, self.report),
             )
             self._host._spawn(self.scheduler.run())
         if self.poller is None:
@@ -284,8 +288,11 @@ class AutonomyPanel:
         self.reports = [row(report), *self.reports][:30]
         if report.status == "done":
             self._notice("notify_scheduled", name=report.name, waiting=report.waiting)
+        elif report.status in ("paused", "missed"):
+            self._notice("notify_scheduled_missed", name=report.name)
         elif report.status != "unchanged":
             self._notice("notify_scheduled_failed", name=report.name)
+        self._host._publish()
 
     async def _stop_background(self) -> None:
         if self.scheduler is not None:
@@ -497,13 +504,18 @@ class AutonomyPanel:
         view = await service.journal.load(params["id"])
         session = host.session
         tools = {spec.name for spec in session.registry.specs()}
-        steps = plan_resume(view, tools)
-        provider = ResumeProvider(view, steps, tools)
-        replaced = dataclasses.replace(
-            session, model=provider, config=resume_config(len(steps), session.config)
-        )
+        # A goal that was too long to keep whole is never given to a model in part.
+        goes_on = host.has_model() and bool(view.whole or len(view.goal) < GOAL_CHARS - 1)
+        steps = plan_resume(view, tools, goes_on)
+        provider = ResumeProvider(view, steps, tools, hand_over=goes_on)
+        config = resume_config(len(steps), session.config)
+        if goes_on:  # D211: the open steps first, then the person's model does the rest.
+            tell = host._goes_on
+            replaced = dataclasses.replace(session, first=(provider, config, tell))
+        else:
+            replaced = dataclasses.replace(session, model=provider, config=config)
         host.start_planned(
-            AgentState(goal=resume_goal(view)),
+            AgentState(goal=(view.whole or view.goal) if goes_on else resume_goal(view)),
             session=replaced,
             resume=ResumeHandle(view.run_id, provider, view),
             scope=view.project_id,
@@ -819,6 +831,7 @@ class AutonomyPanel:
                 ("Project", project_name),
                 ("Folder it may read", schedule.folder or "none"),
                 ("Only when this page changes", schedule.page or "no page"),
+                ("Uses", daily_use(schedule, service.config.unattended.daily_tokens)),
                 (
                     "What happens",
                     "It is saved. It runs only while scheduled tasks are on, and then while you "
@@ -1055,12 +1068,18 @@ class AutonomyPanel:
     def after_fire(self, fire: Fire, ran: AgentState, ask: AwayApproval) -> None:
         done = ran.status == Status.COMPLETED
         why = ran.failures[-1].message if ran.failures else ""
+        text = (ran.final_result or "") if done else why
+        if done and not ask.queued and not unread(ran):
+            health = Health(self._svc().directory, self._svc().clock, self.report)
+            if health.same_answer(fire.schedule, text):
+                self._host._spawn(self._after_fire_refresh())
+                return  # D210: nothing is new, so nobody is disturbed.
         self.report(
             Report(
                 at=now_text(self._svc().clock()),
                 name=fire.schedule.name,
                 status="done" if done else "failed",
-                text=((ran.final_result or "") if done else why)[:2000],
+                text=with_unread(text, ran)[:2000],
                 waiting=ask.queued,
                 tokens=tokens(ran.usage) or 0,
             )

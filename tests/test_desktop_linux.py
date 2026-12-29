@@ -179,7 +179,7 @@ class TestPrivateDesktop:
         assert report["click"]["method"] == "input"
 
     def test_the_window_can_be_seen(self, report):
-        assert (report["look"]["width"], report["look"]["height"]) == (1280, 800)
+        assert (report["look"]["width"], report["look"]["height"]) == (1024, 640)
         assert 1_000 < report["picture"] < 400_000
 
     def test_refusals_hold(self, report):

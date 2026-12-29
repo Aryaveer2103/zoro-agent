@@ -51,6 +51,11 @@ def test_each_new_hand_really_reaches_the_app(report, task, key, value):
     assert report[task]["app"].get(key) == value, report[task]
 
 
+def test_a_click_in_a_drawing_says_what_the_eyes_saw(report):
+    note = report["canvas"]["result"][-1]["note"]
+    assert "changed" in note or "looks different" in note, report["canvas"]["result"]
+
+
 @pytest.mark.parametrize("task", ["hidden-form", "hidden-keys", "hidden-look"])
 def test_work_in_the_background_changes_no_focus_workspace_or_pointer(report, task):
     row = report[task]

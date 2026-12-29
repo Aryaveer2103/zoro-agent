@@ -181,6 +181,7 @@
     window.ZoroMemory.update(view);
     window.ZoroAutonomy.update(view);
     window.ZoroKnights.update(view);
+    el("tab-knights").hidden = !(view.knights && view.knights.ready);
     window.ZoroJobs.update(view);
     showState();
     if (!open && takeOver !== "active") {
@@ -304,7 +305,7 @@
   var MODES = ["chat", "memory", "autonomy", "knights"];
 
   function setMode(next) {
-    if (MODES.indexOf(next) < 0 || next === mode) {
+    if (MODES.indexOf(next) < 0 || next === mode || el("tab-" + next).hidden) {
       return;
     }
     mode = next;
@@ -1015,7 +1016,6 @@
     { label: "Talk", keys: "Ctrl 1", run: function () { setMode("chat"); } },
     { label: "Memory", keys: "Ctrl 2", run: function () { setMode("memory"); } },
     { label: "Routines", keys: "Ctrl 3", run: function () { setMode("autonomy"); } },
-    { label: "Team", keys: "Ctrl 4", run: function () { setMode("knights"); } },
     { label: "Start or stop listening", keys: "Ctrl Space", run: talk },
     { label: "Permission for the next task…", keys: "Ctrl P", run: function () { openPermissions(); } },
     { label: "Rehearse the next task on a copy", keys: "", run: function () { setRehearse(!rehearse); } },
@@ -1203,7 +1203,6 @@
   var SLASH = [
     { cmd: "/memory", label: "What I keep", run: function () { setMode("memory"); } },
     { cmd: "/routines", label: "What I may do on my own", run: function () { setMode("autonomy"); } },
-    { cmd: "/team", label: "One task, several helpers", run: function () { setMode("knights"); } },
     { cmd: "/model", label: "Switch model", run: function () { openModelMenu(); } },
     { cmd: "/permission", label: "Permission for the next task", run: function () { openPermissions(); } },
     { cmd: "/rehearse", label: "Try the next task on a copy", run: function () { setRehearse(true); } },

@@ -616,7 +616,7 @@ class ShellCore:
 
     def _first(self, session: Session, ready: Replay) -> Session:
         names = [spec.name for spec in session.registry.specs()]
-        chosen = self._model_hub is None or self._model_hub.view().get("selected") is not None
+        chosen = self.has_model()
         provider = SkillReplayProvider(ready, names, hand_over=chosen)
         config = replay_config(ready, session.config)
         return dataclasses.replace(session, first=(provider, config, self._differs))
@@ -629,6 +629,14 @@ class ShellCore:
         self._step("think", f"Using your shortcut “{clean(ready.name)}”, without a model")
         self._publish()
         return self._first(session, ready)
+
+    def has_model(self) -> bool:
+        return self._model_hub is None or self._model_hub.view().get("selected") is not None
+
+    def _goes_on(self, why: str) -> None:
+        self._step("think", f"{why}. Your model goes on from here")
+        self._log.add("resumed", why)
+        self._publish()
 
     def _differs(self, why: str) -> None:
         self._step("think", f"{why}. Your model goes on from here")
@@ -1774,7 +1782,7 @@ class ShellCore:
             info = None
             if self.task_folder is not None:
                 info = await self._begin_task(state, active, mode)
-                if (skill is None or active.first is not None) and resume is None:
+                if active.first is not None or (skill is None and resume is None):
                     active = info.wrap(active)
 
             async def run(on: Session, ask: Any) -> None:

@@ -262,6 +262,7 @@ class KnightsPanel:
             note = OFF_NOTE if running or self._tools() else ISOLATION_REQUIRED
         return {
             "available": self.available,
+            "ready": self.available and bool(self._tools()),  # Else the window has no Team (D212).
             "note": note,
             "running": running,
             "task": task,

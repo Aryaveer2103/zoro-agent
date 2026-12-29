@@ -167,7 +167,7 @@ def test_an_unfinished_task_shows_its_steps_and_each_button_sends_one_request(wi
     mine(window, autonomy(unfinished=[row]))
     assert window.evaluate("window.__pwned") is None  # stored text is text, never markup
     assert "A step may or may not have happened" in window.locator("#autonomy-root").inner_text()
-    assert window.get_by_role("button", name="Finish the steps").count() == 0  # not ready yet
+    assert window.get_by_role("button", name="Go on with it").count() == 0  # not ready yet
     window.get_by_role("button", name="It happened").click()
     window.get_by_role("button", name="It did not happen").click()
     window.get_by_role("button", name="Forget this task…").click()
@@ -178,7 +178,7 @@ def test_an_unfinished_task_shows_its_steps_and_each_button_sends_one_request(wi
     ]
     ready = dict(row, status="ready", steps=[row["steps"][1]])
     mine(window, autonomy(unfinished=[ready]))
-    window.get_by_role("button", name="Finish the steps").click()
+    window.get_by_role("button", name="Go on with it").click()
     assert autonomy_calls(window)[-1][1:] == ["unfinished.resume", {"id": RUN}]
 
 

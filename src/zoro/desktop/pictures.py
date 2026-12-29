@@ -1,4 +1,4 @@
-"""Bare pixels: read, shrink, cut, compare and write as PNG, without a picture library."""
+"""Bare pixels: read, cut, compare and write as PNG, without a picture library."""
 
 import struct
 import zlib
@@ -18,20 +18,6 @@ def read(data: bytes) -> tuple[int, int, bytes]:
     if most != 255 or not 0 < width <= 16384 or not 0 < height <= 16384 or start < 11:
         raise DesktopError("desktop_action_failed", "The picture could not be read")
     return width, height, data[start:]
-
-
-def smaller(width: int, height: int, pixels: bytes, step: int) -> tuple[int, int, bytes]:
-    """Every `step`th point of every `step`th row."""
-    if step <= 1:
-        return width, height, pixels
-    rows = []
-    for y in range(0, height - step + 1, step):
-        row = pixels[y * width * 3 : (y + 1) * width * 3]
-        cut = bytearray(3 * (width // step))
-        for colour in range(3):
-            cut[colour::3] = row[colour :: 3 * step][: width // step]
-        rows.append(bytes(cut))
-    return width // step, len(rows), b"".join(rows)
 
 
 def cut(width: int, pixels: bytes, rect: Rect) -> bytes:

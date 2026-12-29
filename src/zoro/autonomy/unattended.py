@@ -12,6 +12,7 @@ from zoro.agent.runtime import RuntimeConfig
 from zoro.agent.state import AgentState, Status
 from zoro.autonomy.away import AwayApproval, AwayRegistry
 from zoro.autonomy.files import one_at_a_time, write_atomic
+from zoro.autonomy.health import Health, unread, with_unread
 from zoro.autonomy.reports import Report, Reports, now_text
 from zoro.autonomy.scheduler import Fire
 from zoro.autonomy.service import AutonomyService
@@ -132,16 +133,21 @@ async def run(service: AutonomyService, fire: Fire, opener: Opener) -> Report:
             finally:
                 spent.give_back(allowance - fuel.used)
     except ToolError as exc:
-        return told("failed", str(exc))
+        where = f"Could not be read: {schedule.page}. " if schedule.page and not mark else ""
+        return told("failed", where + str(exc))
     except Exception as exc:  # Fixed words: the text of an error may hold anything.
         event("routine_failed", schedule=schedule.id, reason=exception_chain(exc))
         return told("failed", f"It stopped ({exception_chain(exc)})")
     if state.status is Status.COMPLETED:
         if mark:
             pages.keep(schedule.id, mark)
-        return told("done", state.final_result or "", ask.queued, fuel.used)
+        answer = state.final_result or ""
+        health = Health(service.directory, service.clock, lambda _: None)
+        if health.same_answer(schedule, answer) and not ask.queued and not unread(state):
+            return told("unchanged", "It found what it had found before", tokens=fuel.used)
+        return told("done", with_unread(answer, state), ask.queued, fuel.used)
     why = state.failures[-1].message if state.failures else "It did not finish"
-    return told("failed", why, ask.queued, fuel.used)
+    return told("failed", with_unread(why, state), ask.queued, fuel.used)
 
 
 def runner(
