@@ -26,6 +26,7 @@ ALONE = {
 }
 # One latency comparison in an otherwise ordinary file.
 ALONE_TESTS = ["tests/test_journal_retention.py::test_begin_latency_flat_at_10_and_1000_operations"]
+STUCK_S = 240  # A test that takes longer shows where every thread is and ends its group.
 SLOW_S = 6.0  # A file slower than this is split by test.
 COUNT = re.compile(r"(\d+) (passed|failed|skipped|deselected|error|errors|xfailed)")
 
@@ -35,11 +36,13 @@ def run(files: list[str], marker: str | None, index: int) -> tuple[int, str, flo
     with tempfile.TemporaryDirectory(prefix=f"zoro-shard{index}-") as temp:
         command = [sys.executable, "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider"]
         command += ["--basetemp", str(Path(temp) / "t"), "--durations=0", "--durations-min=0.2"]
+        command += ["-o", f"faulthandler_timeout={STUCK_S}"]
+        command += ["-o", "faulthandler_exit_on_timeout=true"]
         command += (["-m", marker] if marker else []) + files
         if files != alone_tests(files):
             command += [f"--deselect={test}" for test in ALONE_TESTS]
         done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
-    return done.returncode, done.stdout + done.stderr[-4000:], time.monotonic() - started
+    return done.returncode, done.stdout + done.stderr[-12000:], time.monotonic() - started
 
 
 def alone_tests(files: list[str]) -> list[str]:
