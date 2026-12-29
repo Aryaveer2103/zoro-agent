@@ -4,12 +4,14 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from jeepney import HeaderFields, MessageType
-from test_desktop_bundle import Link
 
-from zoro.desktop.bundle import Bundle, Ref
-
+pytest.importorskip("jeepney", reason="the accessibility bus is Linux only")
 gi = pytest.importorskip("gi")
+from jeepney import HeaderFields, MessageType  # noqa: E402
+from test_desktop_bundle import Link  # noqa: E402
+
+from zoro.desktop.bundle import Bundle, Ref  # noqa: E402
+
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi  # noqa: E402
 

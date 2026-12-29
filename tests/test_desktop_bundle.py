@@ -3,10 +3,12 @@
 import itertools
 
 import pytest
-from jeepney import DBusAddress, HeaderFields, new_error, new_method_return
 
-from zoro.desktop.backend import DesktopError
-from zoro.desktop.bundle import MOST_AT_ONCE, Bundle, Ref
+pytest.importorskip("jeepney", reason="the accessibility bus is Linux only")
+from jeepney import DBusAddress, HeaderFields, new_error, new_method_return  # noqa: E402
+
+from zoro.desktop.backend import DesktopError  # noqa: E402
+from zoro.desktop.bundle import MOST_AT_ONCE, Bundle, Ref  # noqa: E402
 
 
 class Link:
