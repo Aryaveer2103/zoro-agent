@@ -57,6 +57,13 @@ def test_long_answers_are_spoken_sentence_by_sentence():
     assert h.tts.spoken == ["One.", "Two!", "Three?"]
 
 
+def test_the_marks_of_a_formatted_answer_are_not_read_out():
+    h = VoiceHarness(out=FakeOut(play_s=0.01))
+    h.voice.say("**Two files** moved. See `notes.md`. ---")
+    wait(lambda: len(h.out.played) >= 2)
+    assert h.tts.spoken[:2] == ["Two files moved.", "See notes.md."]
+
+
 def test_push_to_talk_stops_speech_at_once():
     h = VoiceHarness(out=FakeOut(play_s=5.0))
     h.voice.say("A long answer that takes a while to speak.")
@@ -334,4 +341,38 @@ def test_a_long_plain_spoken_reply_can_start_before_punctuation_and_keeps_every_
     h.voice.on_result("completed", answer)
     wait(lambda: len(h.tts.spoken) >= 2)
     assert " ".join(h.tts.spoken) == answer
+    h.close()
+
+
+class NoSpeaker(FakeOut):
+    """No device, or one that refuses the sample rate: PortAudio raises when it is opened."""
+
+    def play(self, pcm, rate, on_done):
+        raise RuntimeError("Error opening RawOutputStream: Invalid sample rate")
+
+    def warm(self):
+        self.play(b"", 16_000, lambda: None)
+
+
+def test_without_a_speaker_zoro_still_listens_and_says_why_it_is_silent():
+    h = VoiceHarness(out=NoSpeaker())
+    view = h.view()
+    assert view["available"] and "sound" in view["notice"]
+    h.voice.say("The forecast is sunny.")
+    h.settle()
+    assert not h.view()["speaking"]  # Otherwise "Hello Zoro" would stay muted for ever.
+    h.voice.press()
+    h.mic.speak(1.0)
+    h.voice.release()
+    h.settle()
+    assert h.view()["final"]["text"]
+    h.close()
+
+
+def test_a_speaker_that_goes_away_during_the_session_does_not_stop_the_work():
+    h = VoiceHarness()
+    h.out.play = NoSpeaker().play
+    h.voice.say("The forecast is sunny.")
+    h.settle()
+    assert not h.view()["speaking"] and "voice" in h.kinds()
     h.close()

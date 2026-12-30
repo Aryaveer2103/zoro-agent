@@ -80,3 +80,11 @@ def no_real_agent_program(monkeypatch, tmp_path):
     real = ClaudeCode.find
     monkeypatch.setattr(ClaudeCode, "find", lambda self: real(self) if self._program else None)
     monkeypatch.setattr(orders, "record_path", lambda: tmp_path / "engines-left.json")
+
+
+@pytest.fixture(autouse=True)
+def no_real_notification(monkeypatch):
+    """D228: a start that fails tells the person through the desktop; never the owner's here."""
+    from zoro import notify
+
+    monkeypatch.setattr(notify, "_show", lambda title, notice: False)

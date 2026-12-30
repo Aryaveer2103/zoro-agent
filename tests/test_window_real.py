@@ -27,7 +27,7 @@ def test_the_real_window_shows_the_page_shrinks_to_the_bar_and_grows_back(tmp_pa
     full, quick, back = report["full"], report["quick"], report["back"]
     # pywebview kept a window that was created hidden invisible for ever; the page looked fine.
     assert full["on_screen"] and quick["on_screen"] and back["on_screen"] and report["hidden"]
-    assert full["font"] and full["message"] and full["conversation"] and full["side"]
+    assert full["font"] and full["message"] and full["conversation"] and not full["side"]
     assert full["mark"] == "idle" and full["state"] == "Ready" and not full["wide"]
     assert quick["message"] and not quick["conversation"] and not quick["wide"]
     assert quick["size"][1] < 260

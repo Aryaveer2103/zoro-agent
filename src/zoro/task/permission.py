@@ -19,12 +19,14 @@ class Mode(StrEnum):
     ASK = "ask"
     AUTOPILOT = "autopilot"
     FULL = "full"
+    AWAY = "away"
 
 
 WORDS = {
     Mode.ASK: "Asks before every change",
     Mode.AUTOPILOT: "Changes files in your chosen folder without asking; you can rewind them",
     Mode.FULL: "Also works in the isolated shell. Web forms still ask.",
+    Mode.AWAY: "Works in the one app you pointed at. Sending, deleting and paying still ask.",
 }
 
 # New files and moves never replace anything, and an edit keeps the old bytes: rewind.py takes all
@@ -35,15 +37,27 @@ _REVERSIBLE = frozenset(
 # Inside Zoro's own sandbox (Phase 8), or a page capture. Input and change handlers may send a form.
 _WIDER = frozenset({"execution.shell", "execution.python", "browser.screenshot"})
 
+# In the window that the person handed over by a click (D231). `click_at` is not here: a point in a
+# picture has no name that could be checked.
+_IN_THE_WINDOW = frozenset(
+    f"desktop.{name}"
+    for name in ("invoke", "set_text", "send_keys", "select", "toggle", "expand", "mouse", "steps")
+) | {"desktop.focus_window", "desktop.look"}
+
 
 class TaskPermission:
     """One task's mode. `Full` also ends by itself after a while; the mode never outlives the
     task because the object is made for it and dropped with it."""
 
-    def __init__(self, mode: Mode, *, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self, mode: Mode, *, clock: Callable[[], float] = time.monotonic, window: int | None = None
+    ):
+        if mode is Mode.AWAY and window is None:
+            mode = Mode.ASK  # Without a window there is nothing it could cover.
         self.mode = mode
+        self._window = window  # The process whose window was handed over.
         self._clock = clock
-        self._until = clock() + FULL_LIMIT_S if mode is Mode.FULL else None
+        self._until = clock() + FULL_LIMIT_S if mode in (Mode.FULL, Mode.AWAY) else None
         self.used = 0
 
     def left_s(self) -> float | None:
@@ -62,6 +76,9 @@ class TaskPermission:
             return False
         name = pending.call.name
         allowed = name in _REVERSIBLE
+        if self.mode is Mode.AWAY and name in _IN_THE_WINDOW:
+            touches = pending.display.touches if pending.display is not None else None
+            allowed = touches == (self._window, False)
         if self.mode is Mode.FULL and not allowed:
             allowed = name in _WIDER  # Never a click: any link can run a script that sends (D170).
         self.used += allowed

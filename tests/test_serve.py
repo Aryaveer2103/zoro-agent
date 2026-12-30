@@ -408,6 +408,32 @@ async def test_half_a_character_costs_neither_the_receipt_nor_the_door(tmp_path,
     assert any("zoro rewind" in line for line in person.said)
 
 
+async def test_a_program_that_comes_back_at_once_waits_for_the_receipt(
+    tmp_path, place, monkeypatch
+):
+    from zoro.serve import _Door
+
+    person, goodbye = Person(*[True] * 5), _Door._goodbye
+
+    async def slowly(self, state):
+        await asyncio.sleep(0.5)  # A busy computer.
+        await goodbye(self, state)
+
+    monkeypatch.setattr(_Door, "_goodbye", slowly)
+
+    async def work(connect):
+        client = await connect()
+        assert not (await client.call("workspace_read", path="a.txt"))[0]
+        client.writer.close()
+        again = await connect()
+        assert not (await again.call("workspace_read", path="a.txt"))[0]
+        other = await connect()  # While one is inside, another is still turned away.
+        assert b"Another program is using Zoro" in await other.reader.read()
+
+    await served(tmp_path, place, person, work)
+    assert len(person.shown) == 2  # Each visit has its own question.
+
+
 async def test_a_change_of_a_program_that_left_at_once_is_never_asked(tmp_path, place):
     person = Person(True, True)
 

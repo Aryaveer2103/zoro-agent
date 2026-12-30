@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import uuid
 from contextlib import asynccontextmanager
 
@@ -82,7 +83,7 @@ def write_tool(effects):
 
 
 class Harness:
-    def __init__(self, tmp_path, model, *, arming_s=0.0, expiry_s=600.0, effects=None):
+    def __init__(self, tmp_path, model, *, arming_s=0.0, expiry_s=600.0, effects=None, **core):
         self.effects = [] if effects is None else effects
         self.registry = ToolRegistry()
         self.registry.register(write_tool(self.effects))
@@ -92,7 +93,7 @@ class Harness:
         self.log = EventLog(on_append=self.ui.wake)
         self.now = 100.0
         self.core = ShellCore(
-            self.log, self.ui, arming_s=arming_s, expiry_s=expiry_s, clock=lambda: self.now
+            self.log, self.ui, arming_s=arming_s, expiry_s=expiry_s, clock=lambda: self.now, **core
         )
         self.exited = False
 
@@ -583,6 +584,22 @@ def test_second_start_prints_the_message_and_exits_1(capsys, monkeypatch):
         assert capsys.readouterr().err.strip() == ("Zoro shell is already running (Ctrl+Alt+Space)")
     finally:
         holder.release()
+
+
+@WINDOWS
+def test_a_second_start_brings_up_the_window_of_the_first():
+    from zoro.shell.instance import SingleInstance
+
+    name = f"Local\\ZoroShellTest-{uuid.uuid4().hex}"
+    first, second, shown = SingleInstance(name), SingleInstance(name), threading.Event()
+    assert first.acquire()
+    try:
+        first.on_show(shown.set)
+        assert not second.acquire()
+        second.show_other()
+        assert shown.wait(5)
+    finally:
+        first.release()
 
 
 def test_shell_takes_the_cli_options_except_goal_and_headed(monkeypatch):

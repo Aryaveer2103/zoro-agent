@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import threading
 import time
 import unicodedata
@@ -24,6 +25,19 @@ def clean(text: str) -> str:
         c for c in text if c not in _DIRECTION and (c.isspace() or unicodedata.category(c) != "Cc")
     )
     return " ".join(kept.split())
+
+
+_LINK = re.compile(r"!?\[([^\]\n]*)\]\([^)\s]*\)")
+_SLANTED = re.compile(r"(?<![\w*])\*(\S(?:[^*\n]*\S)?)\*(?![\w*])")
+_BULLET = re.compile(r"(?m)^\s*[-*+]\s+|(?<=[:.;!?])\s+[-*+]\s+(?=\S)")
+
+
+def plain(text: str) -> str:
+    """An answer without its Markdown, on one line: for the voice and for the desktop pet."""
+    text = _BULLET.sub(" ", _LINK.sub(r"\1", text))
+    text = re.sub(r"(?m)(?:^|(?<=[.:!?] ))\s*(?:#{1,6}|>)\s+", " ", text)
+    text = _SLANTED.sub(r"\1", re.sub(r"\*\*|`+", "", text))
+    return clean(text)
 
 
 def strip_direction(text: str) -> str:

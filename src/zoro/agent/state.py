@@ -63,6 +63,8 @@ class ToolRecord(Model):
 class AgentState(Model):
     task_id: str = Field(default_factory=lambda: uuid4().hex)
     goal: str = Field(min_length=1)
+    window: str | None = None  # D231: the window the person pointed at when they gave the task.
+    away: bool = False  # They said that they leave the computer to Zoro for a while.
     status: Status = Status.CREATED
     iteration: int = 0
     observations: list[Observation] = Field(default_factory=list)

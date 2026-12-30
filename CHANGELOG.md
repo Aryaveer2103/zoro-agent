@@ -3,6 +3,24 @@
 The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## 1.0.0-alpha.9 (2026-12-31)
+
+- A new window: calmer, softer, with readable text, and Zoro itself as the living pointer. New logo.
+- Your own look: ten colour schemes, your own two colours or those of your desktop, five moving backgrounds, your own picture or clip. A look can be shared as a file.
+- Much better listening: Parakeet Ultra runs on every computer without a graphics card. It writes ATP, EDT or report.pdf as you mean them, waits while you think, shows the words while you speak, and
+  ignores typing, coughs and doors. Older installations: run `zoro-voice-setup` once.
+- Zoro on your desktop (Hyprland and Sway): click it, say what should happen in the window in front of you, and go. "Do it while I'm away" works in that one app for up to 30 minutes; sending, deleting and paying
+  wait for you. It is off until you switch it on, can be moved and has the talk key.
+- One command installs everything: also missing system packages (your system asks for your password) and the voice files. Then the window opens.
+- Opening Zoro while it already runs shows its window. Before, nothing seemed to happen, because closing the window only hides it.
+- After an update the new version takes over from an old one that still runs. A running task is never stopped without a question.
+- A start from the menu that fails now says so in a notification.
+- Without a working speaker, voice stayed on "still loading" for ever. Zoro now listens and answers in writing.
+- On Hyprland Zoro sets its own keys while it runs: Ctrl+Alt+V to talk, Ctrl+Alt+Z for the window. It takes only free keys and changes no file.
+- A question reads like a text: long lines in one piece, and quotation marks and codes only where a hidden or look-alike character would otherwise go unnoticed.
+- A program that connects again while Zoro still writes its receipt waits a moment. It was turned away.
+- Antigravity on a busy computer: a step could be refused as chosen too early, or a job could end without an answer, because the program told its count before its text.
+
 ## 1.0.0-alpha.8 (2026-12-30)
 
 - Use a Grok or Google plan through your own Grok Build or Antigravity program, like Claude Code. New, and tested without a real account.

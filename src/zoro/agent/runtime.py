@@ -247,7 +247,10 @@ class AgentRuntime:
         except ToolError:
             return  # The model learns it when it asks itself.
         allowed = [w for w in listed["windows"] if w["allowed"]]
-        window = window_for(state.goal, allowed, "desktop" in tools.open and not tools.small)
+        if state.window is not None:  # D231: the person pointed at this one.
+            window = next((w for w in allowed if w["id"] == state.window), None)
+        else:
+            window = window_for(state.goal, allowed, "desktop" in tools.open and not tools.small)
         if window is None:
             return
         tools.show("desktop")

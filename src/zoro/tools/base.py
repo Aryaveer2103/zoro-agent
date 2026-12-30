@@ -92,6 +92,9 @@ class ApprovalDisplay:
     details: tuple[str, ...] = ()  # D60: bounded full plan or unified diff, display only.
     preparation_id: str | None = None  # Live worker preparation, never resume authority.
     picture: bytes | None = None  # D195: a small PNG that the person must see before saying yes.
+    # D231: the process this acts on, and whether the step waits for the person in any case. Set by
+    # the desktop tools only, from what they resolved themselves.
+    touches: tuple[int, bool] | None = None
 
     def __post_init__(self) -> None:
         if len(self.fields) > 4:

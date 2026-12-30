@@ -21,6 +21,38 @@ ACCENTS = ("amber", "coral", "teal", "violet", "sky")
 STYLES = ("friendly", "calm", "professional")
 LANGUAGES = ("en", "hi-en")
 THEMES = ("system", "light", "dark")
+# How the window looks (D230). "desktop": the colours of the person's desktop; "own": their two.
+PALETTES: tuple[str, ...] = (
+    "zoro",
+    "ember",
+    "ocean",
+    "forest",
+    "plum",
+    "rose",
+    "sand",
+    "slate",
+    "midnight",
+    "carbon",
+    "desktop",
+    "own",
+)
+FONTS = ("zoro", "crisp", "friendly", "system")
+WIDGETS = ("ask", "on", "off")  # "ask": not answered yet, so it is offered once.
+SCENES = ("none", "aurora", "stars", "waves", "rain", "fireflies", "picture")
+MOTIONS = ("still", "slow", "normal", "lively")
+LOOK_FIELDS: tuple[str, ...] = (
+    "theme",
+    "palette",
+    "own_base",
+    "own_accent",
+    "font",
+    "text_size",
+    "scene",
+    "motion",
+    "dim",
+    "blur",
+)
+RETIRED = ("accent",)  # In files of older versions; dropped when read.
 NAME_LIMIT = 24
 FILE_LIMIT = 64 * 1024
 
@@ -29,10 +61,20 @@ FILE_LIMIT = 64 * 1024
 class Companion:
     name: str = NAME
     look: str = "pebble"
-    accent: str = "amber"
     style: str = "friendly"
     language: str = "en"
     theme: str = "system"
+    palette: str = "zoro"
+    own_base: str = "#14110f"
+    own_accent: str = "#e2372b"
+    font: str = "zoro"
+    text_size: int = 100
+    scene: str = "none"
+    motion: str = "normal"
+    dim: int = 55  # How far a background steps back behind the words, in percent.
+    blur: int = 0
+    widget: str = "ask"  # Zoro on the desktop (D231).
+    person: str = ""  # What Zoro calls the person in its greeting; empty: no name.
     onboarded: bool = False
     undo_history: int = 64
     sounds: bool = False
@@ -44,13 +86,25 @@ class Companion:
         _check_name(self.name)
         for field, allowed in (
             ("look", LOOKS),
-            ("accent", ACCENTS),
             ("style", STYLES),
             ("language", LANGUAGES),
             ("theme", THEMES),
+            ("palette", PALETTES),
+            ("font", FONTS),
+            ("scene", SCENES),
+            ("widget", WIDGETS),
+            ("motion", MOTIONS),
         ):
             if getattr(self, field) not in allowed:
                 raise ValueError(f"{field} must be one of {', '.join(allowed)}")
+        if self.person:
+            _check_name(self.person)
+        for field in ("own_base", "own_accent"):
+            if not re.fullmatch(r"#[0-9a-f]{6}", str(getattr(self, field))):
+                raise ValueError(f"{field} must be a colour such as #e2372b")
+        for field, least, most in (("text_size", 85, 130), ("dim", 20, 95), ("blur", 0, 40)):
+            if type(getattr(self, field)) is not int or not least <= getattr(self, field) <= most:
+                raise ValueError(f"{field} must be {least}-{most}")
         for field in ("onboarded", "sounds"):
             if type(getattr(self, field)) is not bool:
                 raise ValueError(f"{field} must be true or false")
@@ -117,10 +171,11 @@ def load(path: Path) -> Companion:
         data = read_document(path, FILE_LIMIT)
         if not isinstance(data, dict):
             return Companion()
-        return patch(Companion(), data) if data else Companion()
+        data = {key: value for key, value in data.items() if key not in RETIRED}
+        return Companion().replace(**data) if data else Companion()
     except FormatRefused:
         raise
-    except (OSError, ValueError):
+    except (OSError, TypeError, ValueError):
         return Companion()
 
 

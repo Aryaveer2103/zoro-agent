@@ -18,7 +18,7 @@ as() { runuser -u person -- env HOME=/home/person PATH=/home/person/.local/bin:/
 
 step "as root it refuses"; ! bash /install.sh --from /zoro.tar.gz || exit 10
 step "without the system packages: the terminal program"
-as bash /install.sh --from /zoro.tar.gz --no-browser | tee /tmp/first.txt
+as bash /install.sh --from /zoro.tar.gz --no-browser --no-voice | tee /tmp/first.txt
 grep -q "The window is not installed yet" /tmp/first.txt
 as zoro --help >/dev/null
 said="$(as zoro-shell 2>&1 || true)"; echo "$said"
@@ -38,7 +38,7 @@ mkdir /tmp/next && tar -xzf /zoro.tar.gz -C /tmp/next
 next="$(echo /tmp/next/*)"
 { head -1 "$next/install.sh"; for i in $(seq 40); do echo "# line $i: rm echo stop exit 99"; done; tail -n +2 "$next/install.sh"; } >/tmp/longer
 cp /tmp/longer "$next/install.sh" && tar -czf /next.tar.gz -C /tmp/next . --transform 's,^\./,,' && chmod 644 /next.tar.gz
-as zoro update --from /next.tar.gz >/tmp/second.txt 2>/tmp/second.err || { cat /tmp/second.*; exit 13; }
+as zoro update --from /next.tar.gz --no-voice >/tmp/second.txt 2>/tmp/second.err || { cat /tmp/second.*; exit 13; }
 cat /tmp/second.txt; test ! -s /tmp/second.err || { cat /tmp/second.err; exit 14; }
 [ "$(sha256sum </tmp/longer)" = "$(sha256sum </home/person/.local/share/zoro-agent/install.sh)" ] || exit 15
 grep -q "Start it from the applications menu" /tmp/second.txt

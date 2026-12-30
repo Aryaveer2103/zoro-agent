@@ -424,7 +424,7 @@ def test_the_rendered_size_is_checked_before_anything_is_built():
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert peak < 1_000_000
+    assert peak < 4_000_000  # Other threads of the test run are counted too.
 
 
 async def test_a_replay_whose_arguments_would_be_too_large_is_refused_before_it_starts(mem):

@@ -127,21 +127,34 @@ pages show as private, and asks before an address could carry it away.
 
 ## Voice
 
-Run `zoro-voice-setup` once (about 700 MB). With an NVIDIA card, or with `--large`, it gets the bigger
-model too: 1.8 GB in all. Speech is recognised
-and spoken on your computer; nothing is sent anywhere.
+The installer gets the voice files (about 870 MB); `zoro-voice-setup` does it again. Speech is recognised and spoken on your
+computer, without a graphics card; nothing is sent anywhere.
 
-- Click the microphone, or bind a key (below), and speak.
+- Click the microphone, or press Ctrl+Alt+V on Hyprland (see Keys), and speak.
 - Turn on "Hello Zoro" in Settings to start without a key. The microphone is then always open on your
   computer, and nothing is kept.
 - Talking, or the stop key, stops the speech.
+- Take your time. A pause to think does not end the sentence, and the words appear while you speak.
+- Spell short forms or say them: ATP, EDT, PDF. "Report dot pdf" becomes report.pdf. "Um" and repeated starts are left out.
+- Typing, a cough or a door start nothing. When Zoro is not sure it heard you right, it shows the words and waits.
+
+English is the default. `{"language": "auto"}` in `~/.local/share/Zoro/voice.json` listens in other languages too.
 
 While you still speak, Zoro may already start its own empty browser. It opens no page and does nothing else before your
 sentence has ended.
 
 ## Keys
 
-Wayland lets no program take a global key. Bind them in your desktop. For Hyprland:
+| | On Hyprland | On other desktops |
+| --- | --- | --- |
+| Talk; press again when you have finished | Ctrl+Alt+V | bind `zoro-shell --voice` |
+| Show or hide the window | Ctrl+Alt+Z | bind `zoro-shell --toggle` |
+| The small bar | Ctrl+Alt+Space | bind `zoro-shell --quick` |
+| Stop everything | Ctrl+Alt+Backspace | bind `zoro-shell --stop` |
+
+In Zoro's own window, Ctrl+Space always talks. On Hyprland Zoro sets its keys itself while it runs and changes none of your files. A key
+that already does something is never taken: Zoro then tries Super+Alt and Ctrl+Alt+Shift. Settings, Keys shows what it got.
+`zoro-shell --no-keys` turns this off. To bind them yourself, for example in an old `hyprland.conf`:
 
 ```
 bind = CTRL ALT, Z, exec, ~/.local/bin/zoro-shell --toggle
@@ -170,6 +183,25 @@ allowed window.
 
 Zoro stops when the screen is locked or a password window is open, never works in a password manager, and waits while you
 use the mouse or type in that window.
+
+## Zoro on your desktop
+
+Settings, "On your desktop" (Hyprland and Sway). A small Zoro then sits above your windows. Drag it where you like.
+
+1. Look at the window you want help with and click Zoro, or press the talk key while Zoro's window is hidden.
+2. Say or type what should happen. The bubble names the window it is about.
+3. **Start, ask me** asks before every change. **Do it while I'm away** goes on alone in that one app, for up to 30 minutes.
+
+While you are away, sending, deleting, paying, signing in, closing and printing still wait for you, and so does a button Zoro cannot read. Browsers, terminals, mail, chat and file
+managers always ask. Zoro judges a button by its name, so a harmless word on a button that does something final can fool it: save your work before you go. Your model's
+provider sees the content of that window.
+
+A click on Zoro while it works folds the bubble away. **Stop** ends the task. "Hide me" switches it off.
+
+## How it looks
+
+Settings, "Look": colours, light or dark, background, text size and font. "My own" makes a scheme from two colours. The background can be a moving one, your wallpaper, or a picture or clip of
+yours, with its own dimming and blur. "Share this look" saves it as a file that a friend can open in the same place.
 
 ## Switches
 
@@ -239,9 +271,10 @@ the sites they need.
 | You see | Do this |
 | --- | --- |
 | "HTTP 429 ... it asks for a pause of ..." | Your provider's limit. Wait, choose another model, or set a relay. |
-| "The window needs GTK 3 and WebKitGTK 4.1" | Run `~/.local/share/zoro-agent/install.sh --update`; it prints the command for your system. |
+| "The window needs GTK 3 and WebKitGTK 4.1" | Run `~/.local/share/zoro-agent/install.sh --update`; it installs what your system lacks. |
 | "The browser is not installed" | `zoro update` |
 | The key cannot be stored | A Secret Service must run: GNOME Keyring or KWallet. |
+| The window is gone | The close button only hides it. Open Zoro from the menu again. **Quit Zoro** in the command list (Ctrl+K) ends it. |
 | No sound or microphone | Install PortAudio (`portaudio`, `libportaudio2`) and check your sound settings. |
 
 ## Windows (experimental)
@@ -281,6 +314,7 @@ usual permissions. A changed or ambiguous target can stop replay.
 - Chrome, Electron apps and Obsidian show Zoro no controls until you start them with a flag; `zoro doctor` names it.
 - GNOME and KDE: the window, files, browser and voice should work, but were not tried there. Control of
   other apps does not work there.
-- Wayland gives no app a global hotkey: you bind a key to `zoro-shell --toggle` yourself.
+- Zoro refuses to open its data folder through a link, for example a `models` folder that points to another disk. It says so.
+- Zoro sets its keys itself only on Hyprland. On other Wayland desktops you bind them yourself.
 - Helpers (several agents for one task) and routing (a cheap model for simple tasks) are experimental and
   off. Direct routing saved time on one file listing. Two helpers took longer on paired arithmetic.

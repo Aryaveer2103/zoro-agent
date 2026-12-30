@@ -37,6 +37,8 @@ from zoro.autonomy.spent import Spent
 from zoro.autonomy.unattended import LIMIT, MOST_PER_RUN, Pages, page_mark
 from zoro.background import window as waiting_window
 from zoro.contracts import exception_chain
+from zoro.desktop.backend import DesktopError
+from zoro.desktop.hand import Hand
 from zoro.engines.base import EngineError, engine_of
 from zoro.intelligence.generative.base import ProviderError
 from zoro.intelligence.generative.credentials import CredentialError
@@ -68,10 +70,12 @@ from zoro.shell.early import EarlyStart
 from zoro.shell.events import EventLog, clean, strip_direction
 from zoro.shell.jobs import MOST, Job, JobsPanel
 from zoro.shell.knights_panel import KnightsPanel
+from zoro.shell.look_panel import LookPanel
 from zoro.shell.memory_panel import MemoryPanel
+from zoro.shell.pet_panel import PetPanel
 from zoro.shell.start import routine_model
 from zoro.task.fuel import Fuel, FueledProvider
-from zoro.task.permission import WORDS, Mode
+from zoro.task.permission import WORDS, Mode, TaskPermission
 from zoro.task.relay import Handover
 from zoro.task.run import TaskRun, load_habits, rewind_task
 from zoro.task.shadow import ShadowError
@@ -116,6 +120,7 @@ class VoiceHooks(Protocol):
     def on_writing(self, text: str) -> None: ...
     def on_withdrawn(self) -> None: ...
     def talk(self) -> None: ...
+    def discard(self) -> None: ...
 
 
 class RemoteHooks(Protocol):
@@ -195,6 +200,8 @@ class ShellCore:
         self.companion = companion or Companion()
         self._settings_path = settings_path
         self._started = self.companion  # Settings that apply at the next start.
+        self.pet = PetPanel(self)
+        self.looks = LookPanel(self, settings_path.parent if settings_path else None)
         self._workers: set[asyncio.Task[Any]] = set()
         self._steps: deque[dict[str, str]] = deque(maxlen=STEP_LIMIT)
         self._recent: deque[dict[str, Any]] = deque(maxlen=RECENT_LIMIT)
@@ -282,6 +289,7 @@ class ShellCore:
                 if self._model_hub is not None and hasattr(self._model_hub, "discover"):
                     self._discovering = asyncio.create_task(self._discover_models())
                 self._log.add("ready", "Type a command and press Enter")
+                self.pet.settle()
                 if self.remote is not None:
                     self._spawn(self.remote.run())
                 self._spawn(self._refresh_history())
@@ -304,7 +312,13 @@ class ShellCore:
 
     # Commands from the window (via the bridge).
 
-    def submit(self, command: str, mode: str = "ask", rehearse: bool = False) -> None:
+    def submit(
+        self,
+        command: str,
+        mode: str = "ask",
+        rehearse: bool = False,
+        hand: Hand | None = None,
+    ) -> None:
         if self._session is None or self._quit is None or self._quit.is_set():
             return self._refuse("Zoro is not ready")
         if self._switching is not None:
@@ -322,13 +336,14 @@ class ShellCore:
         target = self.memory.status_target(command)
         if target is not None:  # "status of <a project that exists>": answered locally (D95).
             return self._start_status(command, target)
-        exact = self._quick(command) if self.quick_on and not rehearse else None
+        plain = not rehearse and hand is None
+        exact = self._quick(command) if self.quick_on and plain else None
         self._last_quick = None  # "Again" is about the last action only.
         if exact is not None:
             self._last_quick = exact[0]
             if exact[1] is None:
                 return self._start_quick(command, exact[0])
-        saved = self.memory.shortcut(command) if exact is None and not rehearse else None
+        saved = self.memory.shortcut(command) if exact is None and plain else None
         if exact is not None or saved is not None:
             pass
         elif self._model_hub is not None and self._model_hub.view().get("selected") is None:
@@ -339,6 +354,17 @@ class ShellCore:
             state = AgentState(goal=command)
         except (ValidationError, ValueError):
             return self._refuse("A command must be 1 to 8,000 UTF-8 bytes of text")
+        self._take_window_back()  # A task without a click never inherits one.
+        if hand is not None:  # D231: only from the widget's click, never from a model or a page.
+            assert self._session.desktop is not None
+            away = mode == Mode.AWAY and hand.alone
+            try:
+                self._session.desktop.hand_over(hand, away=away)
+            except DesktopError as exc:
+                return self._refuse(str(exc))
+            state.window, state.away = hand.window_id, away
+        elif mode == Mode.AWAY:
+            return self._refuse("Point at a window with Zoro's widget first")
         browser = self._session.browser
         if hasattr(browser, "artifact_dir"):  # Screenshots go next to this task's state.json.
             browser.artifact_dir = self._session.artifact_root / state.task_id
@@ -1038,12 +1064,27 @@ class ShellCore:
             return self._refuse("Voice is off in this session")
         self._spawn(asyncio.to_thread(self._voice.talk))
 
+    def hush(self) -> None:
+        """Stop listening without sending anything (D231)."""
+        if self._voice is not None:
+            self._spawn(asyncio.to_thread(self._voice.discard))
+
+    def open_window(self) -> None:
+        self._ui.show()
+
+    def window_changed(self) -> None:
+        """Shown or hidden: the desktop's theme may be another one, and the widget says less while
+        the window is there."""
+        self.looks.refresh()
+        self._publish()
+
     def quit(self) -> None:
         if self._quitting:
             return
         self._quitting = True
         self._timers.cancel()
         self.memory.dismiss("quit")
+        self.pet.close()
         self._ui.begin_shutdown()
         self._log.add("quit", "Shutting down")
         if self._quit is not None:
@@ -1110,7 +1151,16 @@ class ShellCore:
         self.companion = updated
         if self._settings_path is not None:
             self._spawn(self._save_settings(updated, self._settings_path))
+        if changes.get("widget") == "on":
+            self.pet.revive()
+        self.pet.settle()
         self._publish()
+
+    def look(self, action: str) -> None:
+        self.looks.act(action)
+
+    async def background_part(self, at: int) -> dict[str, Any]:
+        return await self.looks.part(at)
 
     async def _save_settings(self, companion: Companion, path: Path) -> None:
         try:
@@ -1823,6 +1873,7 @@ class ShellCore:
                     with suppress(asyncio.CancelledError):
                         await asyncio.shield(ending)
                 receipt = ending.result()
+            self._take_window_back()
             self._task = None  # A card on the screen now belongs to another job (D185).
             self._take_over, self._resume = "none", None
             if after is not None:
@@ -1834,6 +1885,11 @@ class ShellCore:
             if not self._quitting:
                 self._spawn(self._after_task())
 
+    def _take_window_back(self) -> None:
+        """D231: the app the person pointed at belongs to that one task."""
+        if self._session is not None and self._session.desktop is not None:
+            self._session.desktop.take_back()
+
     async def _begin_task(self, state: AgentState, session: Session, mode: Mode) -> TaskRun:
         folder = self.task_folder
         assert folder is not None
@@ -1842,7 +1898,7 @@ class ShellCore:
             session,
             state,
             folder,
-            mode=mode,
+            permission=self._permission(session, state, mode),
             habits=habits,
             hub=self._model_hub,
             tell=self._handed_over,
@@ -1854,6 +1910,11 @@ class ShellCore:
             self._log.add("permission", f"{mode}: {WORDS[mode]}")
         self._publish()
         return info
+
+    @staticmethod
+    def _permission(session: Session, state: AgentState, mode: Mode) -> TaskPermission:
+        hand = session.desktop.hand if session.desktop is not None else None
+        return TaskPermission(mode, window=hand.pid if hand is not None and state.away else None)
 
     async def _end_task(self) -> dict[str, Any] | None:
         info, self._run_info = self._run_info, None
@@ -2149,8 +2210,13 @@ class ShellCore:
                 card["job"] = self._job_name(pending.job)
                 card["waiting"] = [self._job_name(j) for j in self._in_line]
         state = self._state
+        self.pet.hear()  # First: a sentence said to the widget is not the window's.
+        voice = None
         if self._voice is not None:
             self._voice.observe(running=self._task is not None, card=pending is not None)
+            voice = self._voice.view()
+            if voice.get("final") is not None:
+                voice["final"]["elsewhere"] = self.pet.owns(voice["final"]["id"])
         take_over_text = (
             templates.notice("take_over", self.companion) if self._take_over == "active" else None
         )
@@ -2171,10 +2237,12 @@ class ShellCore:
                 "take_over": self._take_over,
                 "take_over_text": take_over_text,
                 "result": dict(self._result) if self._result is not None else None,
-                "voice": self._voice.view() if self._voice is not None else None,
+                "voice": voice,
                 "models": self._model_hub.view() if self._model_hub is not None else None,
                 "switching_model": self._switching is not None,
                 "companion": self.companion.view(),
+                "look": self.looks.view(self.companion),
+                "pet": self.pet.view(),
                 "restart_needed": _restart_needed(self._started, self.companion, self._apps_changed)
                 + (["powers"] if self._restart_powers else []),
                 "apps_text": self.apps_text,
@@ -2197,6 +2265,7 @@ class ShellCore:
                 "jobs": self.jobs.view(),
             }
         )
+        self.pet.push()
 
 
 def _place(state: AgentState | None, folder: str | None = None) -> dict[str, str] | None:

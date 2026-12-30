@@ -27,7 +27,7 @@ WINDOW_OPTIONS: dict[str, Any] = {
     "width": 1120,  # D165: the conversation and what Zoro is doing, side by side.
     "height": 740,
     "min_size": (420, 120),
-    "background_color": "#0B0C0E",  # The dark theme's background: no white flash at show.
+    "background_color": "#14110F",  # The dark theme's background: no white flash at show.
     "hidden": True,
 }
 _LOAD_WAIT_S = 10.0
@@ -70,6 +70,7 @@ class WindowDriver:
         self._small = False
         self._wake_queued = False
         self._closing = False
+        self.changed: Callable[[], Any] = lambda: None  # Shown or hidden; must not block.
         self.show_ms: deque[float] = deque(maxlen=100)  # Hotkey dispatch to window shown.
 
     def attach(self, window: Any, poster: Poster) -> None:
@@ -104,6 +105,23 @@ class WindowDriver:
             self.run(FULL if self._small else SHOW)
             self.show_ms.append((time.perf_counter() - start) * 1000)
 
+    def bring(self) -> None:
+        """A second start: the window appears here, also from behind or another workspace."""
+        with self._lock:
+            visible = self._visible
+        if visible:
+            self.run(HIDE)
+        self.run(FULL if self._small else SHOW)
+
+    @property
+    def hidden(self) -> bool:
+        with self._lock:
+            return not self._visible
+
+    @property
+    def loaded(self) -> bool:
+        return self._window is not None and self._window.events.loaded.is_set()
+
     def quick(self) -> None:
         """The hotkey's small bar: shown over what the person is doing, gone on the next press."""
         with self._lock:
@@ -131,10 +149,12 @@ class WindowDriver:
             with self._lock:
                 self._visible = True
             self._wake_now()
+            self.changed()
         elif command == HIDE:
             with self._lock:
                 self._visible = False
             window.hide()
+            self.changed()
         elif command == WAKE_COMMAND:
             with self._lock:
                 self._wake_queued = False
@@ -174,9 +194,16 @@ class WindowDriver:
         threading.Thread(target=run, name="zoro-folder-dialog", daemon=True).start()
         return True
 
-    def save_file(self, done: Callable[[str | None], None]) -> bool:
-        """Phase 6 (D91): the system save dialog for the memory export, on its own short-lived
-        thread. The person's choice there is the confirmation; nothing is written before it."""
+    def save_file(self, done: Callable[[str | None], None], name: str = "zoro-memory.json") -> bool:
+        """Phase 6 (D91): the system save dialog, on its own short-lived thread. The person's
+        choice there is the confirmation; nothing is written before it."""
+        return self._dialog("SAVE", done, save_filename=name, file_types=("JSON file (*.json)",))
+
+    def open_file(self, done: Callable[[str | None], None], kinds: tuple[str, ...]) -> bool:
+        """One file for the look of the window (D230); it grants nothing to any task."""
+        return self._dialog("OPEN", done, file_types=kinds)
+
+    def _dialog(self, kind: str, done: Callable[[str | None], None], **how: Any) -> bool:
         window = self._window
         if window is None or self._closing:
             return False
@@ -186,11 +213,7 @@ class WindowDriver:
             try:
                 import webview
 
-                chosen = window.create_file_dialog(
-                    webview.FileDialog.SAVE,
-                    save_filename="zoro-memory.json",
-                    file_types=("JSON file (*.json)",),
-                )
+                chosen = window.create_file_dialog(getattr(webview.FileDialog, kind), **how)
                 if isinstance(chosen, str | Path):
                     path = str(chosen)
                 elif chosen:
@@ -199,7 +222,7 @@ class WindowDriver:
                 path = None
             done(path)
 
-        threading.Thread(target=run, name="zoro-save-dialog", daemon=True).start()
+        threading.Thread(target=run, name="zoro-file-dialog", daemon=True).start()
         return True
 
     def begin_shutdown(self) -> None:

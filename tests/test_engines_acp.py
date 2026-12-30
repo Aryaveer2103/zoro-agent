@@ -63,6 +63,35 @@ async def test_a_change_asks_runs_and_is_recorded(engine):
     assert sum((u.input_tokens or 0) + (u.output_tokens or 0) for u in state.usage) >= 3 * 105
 
 
+@pytest.mark.parametrize("early", [1, 2])
+async def test_a_count_before_its_text_is_no_message_of_its_own(engine, early):
+    """Antigravity tells both at once, so on a busy computer the count can be first. The change
+    was then refused as chosen too early, or the job had one model call too many."""
+    if engine.id != "antigravity":
+        pytest.skip("Grok counts at the end of a message")
+    steps = [
+        {"say": "I look first.", "calls": [["notes_read", {}]], "count_first": early},
+        {"calls": [["notes_write", {"text": "hello"}]]},
+        {"say": "The code is 42 (c1).\nEvidence: c1, c2", "count_first": early},
+    ]
+    state, world = await go(engine, steps)
+    assert state.status is Status.COMPLETED, state.failures
+    assert world.asked == ["notes.write"] and world.wrote == ["hello"]
+    assert [r.status for r in state.tool_calls] == ["succeeded", "succeeded"]
+    assert state.model_calls == 3
+    assert sum((u.input_tokens or 0) + (u.output_tokens or 0) for u in state.usage) < 4 * 110
+
+
+async def test_a_change_chosen_with_a_look_still_waits_when_the_count_is_first(engine):
+    both = [["notes_read", {}], ["notes_write", {"text": "guess"}]]
+    steps = [
+        {"say": "Both.", "calls": both, "count_first": 1},
+        {"say": "I looked.\nEvidence: none"},
+    ]
+    _, world = await go(engine, steps)
+    assert world.wrote == [] and world.asked == []
+
+
 async def test_the_programs_question_is_no_approval(engine):
     """Zoro lets the program call Zoro's tool. The person still says no on the card."""
     steps = [

@@ -26,7 +26,7 @@ from typing import Any, Protocol
 
 from zoro import platform
 from zoro.platform import Feature
-from zoro.shell.events import clean
+from zoro.shell.events import clean, plain
 from zoro.voice.audio import (
     BYTES_PER_SECOND,
     CAPTURE_CAP_S,
@@ -41,7 +41,8 @@ from zoro.voice.audio import (
 )
 from zoro.voice.engines import SpeechToText, TextToSpeech, Transcript, WakeDetector
 from zoro.voice.over import TalkOver
-from zoro.voice.settings import VoiceSettings
+from zoro.voice.settings import READBACK_LOGPROB, VoiceSettings
+from zoro.voice.tidy import goes_on, only_noise, tidy
 from zoro.voice.wake import without_phrase
 
 PARTIAL_S = 0.7  # At most one live re-decode per 700 ms (D30).
@@ -50,13 +51,21 @@ MIN_WORDS = 2  # Fewer words are read back and never auto-submitted (D32).
 _JOB_LIMIT = 32  # Jobs come from human-paced events; a full queue drops and logs the new job.
 _FRAME_LIMIT = 8  # Wake-word frames: a backlog drops the oldest frame.
 _TIMES = 100
-WAKE_CAP_S = 15.0  # Wake-word capture (D33).
+WAKE_CAP_S = 60.0  # Wake-word capture (D33).
 WAKE_SILENCE_S = 1.0
+TALK_CAP_S = 180.0  # After a click: long instructions are welcome.
+NO_SPEECH_S = 8.0
+# D229: how long a pause may last before Zoro takes over. After a whole sentence, and after words
+# that cannot be the end. In 35 recorded thinking pauses these two cut nobody off; the key or a
+# click ends it at once.
+END_S, THINK_S = 2.3, 3.5
+PART_S = 15.0  # Speech is kept in parts of about this length, so long talk stays fast.
 WAKE_NO_SPEECH_S = 5.0
 _VAD_STEP_S = 0.25
 PAUSE_S = 0.3  # D120.1: trailing silence that counts as a pause worth decoding at.
 _REUSE_SLACK_S = 0.05  # Speech ending this little after a pause decode is the same speech.
 # The only things Zoro says (D31). Page, file and model text is spoken only as the final answer.
+NO_SOUND = "The sound output does not work, so Zoro answers in writing"
 APPROVAL_PHRASE = "Approval needed, use the keyboard"
 CONTROL_PHRASE = "You have control"
 FAILED_PHRASE = "The task stopped without an answer; the window shows why."
@@ -72,17 +81,21 @@ LOADER_JOIN_S = 5.0  # ... and for the engine loader thread (D36).
 LEVEL_NOTIFY_S = 0.066  # U.1 (D76): at most ~15 level updates a second reach the window.
 
 
-def _speak_hint() -> str:
+def _speak_hint(key: str = "") -> str:
     """How to talk, per platform (F-L3-1): Wayland has no global key to hold, so Linux binds
     `zoro-shell --voice` in the compositor. Windows keeps its original words."""
     if platform.available(Feature.HOTKEY):
         return "hold the talk hotkey to speak"
+    if key:
+        return f"press {key} to speak"
     return "use the `zoro-shell --voice` bind to speak (docs/USER_GUIDE.md)"
 
 
-def _finish_hint() -> str:
+def _finish_hint(key: str = "") -> str:
     if platform.available(Feature.HOTKEY):
         return "Release the talk hotkey when you have finished"
+    if key:
+        return f"Press {key} again when you have finished"
     return "Run `zoro-shell --voice` again when you have finished"
 
 
@@ -120,6 +133,14 @@ def sentences(text: str, first_words: int = 0) -> list[str]:
                 parts[:1] = [" ".join(words[:index]), " ".join(words[index:])]
                 break
     return parts
+
+
+def _joined(before: Transcript | None, part: Transcript) -> Transcript:
+    """Two parts of one request; the less certain one counts."""
+    if before is None:
+        return part
+    text = f"{before.text} {part.text}".strip()
+    return replace(part, text=text, avg_logprob=min(before.avg_logprob, part.avg_logprob))
 
 
 class _Answer:
@@ -259,6 +280,9 @@ class VoiceController:
         self.settings = settings
         self.speech = speech
         self._partial_s, self._cap_s = partial_s, cap_s
+        self.talk_key = ""  # The key that Zoro set on this desktop (D226).
+        # D231: true when the widget shows this conversation, so the window stays where it is.
+        self.elsewhere: Callable[[], bool] = lambda: False
         self._lock = threading.RLock()
         self._stt: SpeechToText | None = None
         self._tts: TextToSpeech | None = None
@@ -271,6 +295,7 @@ class VoiceController:
         self._partial = ""
         # D120.1: the newest pause decode (generation, speech end in seconds, transcript).
         self._pause: tuple[int, float, Transcript] | None = None
+        self._kept: tuple[int, int, Transcript] | None = None  # D229: the parts before a pause.
         self._heard: dict[str, Any] | None = None
         self._finals = 0
         self._released_at = 0.0
@@ -326,13 +351,16 @@ class VoiceController:
         if self.closed:
             return  # Before any device work (D36).
         if tts is not None and self._out is not None:
-            self._out.warm()  # The first stop would otherwise take ~600 ms (measured).
+            try:
+                self._out.warm()  # The first stop would otherwise take ~600 ms (measured).
+            except Exception:  # No speaker, or one that refuses: listening needs none.
+                notice = "; ".join(n for n in (notice, NO_SOUND) if n)
         with self._lock:
             if self._closed:
                 return  # Closed during the warm-up: install nothing.
             self._stt, self._tts = stt, tts
             self._available, self._notice = True, notice
-        self._log.add("voice", f"Voice ready ({stt.device}); {_speak_hint()}")
+        self._log.add("voice", f"Voice ready ({stt.device}); {_speak_hint(self.talk_key)}")
         self._changed()
 
     def wake_ready(self, wake: WakeDetector, over: TalkOver | None = None) -> None:
@@ -574,15 +602,17 @@ class VoiceController:
 
     # Hotkey thread (D30).
 
-    def press(self) -> None:
+    def press(self, *, ends: bool = False) -> None:
+        """`ends`: a click began it, so a long pause ends it too. A held key ends it itself."""
         self._quiet()  # First, before anything that can wait (D30).
+        cap = TALK_CAP_S if ends and getattr(self._stt, "follows", False) else self._cap_s
         with self._mic_lock:
             with self._lock:
                 if self._closed or self._capture is not None:
                     return
                 refusal = self._refusal()
                 if refusal is None:
-                    generation, capture = self._begin_capture(self._cap_s)
+                    generation, capture = self._begin_capture(cap)
             if refusal is None:
                 self._open_capture(generation)  # Replaces any wake-word stream.
         if refusal is not None:
@@ -592,9 +622,10 @@ class VoiceController:
                 self.say(APPROVAL_PHRASE)
             self._changed()
             return
-        self._show()
-        self._log.add("listening", _finish_hint())
-        self._decoder.submit(lambda: self._partials(generation, capture))
+        if not self.elsewhere():
+            self._show()
+        self._log.add("listening", _finish_hint(self.talk_key))
+        self._decoder.submit(lambda: self._partials(generation, capture, ends=ends))
         self._changed()
 
     def talk(self) -> None:
@@ -604,7 +635,7 @@ class VoiceController:
         if listening:
             self.release()
         else:
-            self.press()
+            self.press(ends=True)
 
     def release(self) -> None:
         with self._lock:
@@ -612,6 +643,12 @@ class VoiceController:
             if self._capture is None:
                 return
         self._end_capture(generation)
+
+    def discard(self) -> None:
+        """Stop listening and forget what was said: the person closed the widget."""
+        with self._lock:
+            generation = self._generation
+        self._end_capture(generation, discard=True)
 
     # Internals.
 
@@ -740,12 +777,13 @@ class VoiceController:
                     return
                 talk, capture = self._begin_capture(WAKE_CAP_S, before)
             self._open_capture(talk)
-        self._show()
+        if not self.elsewhere():
+            self._show()
         self._log.add("wake word", "Heard; say the command, then pause")
         # No tone into the middle of a sentence.
         if self.speech and self._out is not None and not before:
             with self._output:
-                self._out.play(tone(), SAMPLE_RATE, lambda: None)
+                self._sound(tone(), SAMPLE_RATE, lambda: None)
         self._decoder.submit(lambda: self._partials(talk, capture, wake=True))
         self._changed()
 
@@ -775,7 +813,7 @@ class VoiceController:
             if notify:
                 self._changed()
             return True
-        self._log.add("listening", f"Capture cut at {self._cap_s:g} s")
+        self._log.add("listening", f"Capture cut at {capture.seconds:.0f} s")
         self._end_capture(generation, in_callback=True)
         return False
 
@@ -811,8 +849,19 @@ class VoiceController:
                 self._mic.close()
                 self._mic_owner = None
 
+    def _sound(self, pcm: bytes, rate: int, on_done: Callable[[], None]) -> bool:
+        """False: the speaker is gone. What Zoro says stands in the window as well."""
+        assert self._out is not None
+        try:
+            self._out.play(pcm, rate, on_done)
+        except Exception:
+            self._log.add("voice", NO_SOUND)
+            return False
+        return True
+
     def _speak(self, generation: int, tts: TextToSpeech, parts: Iterator[str]) -> None:
         """Synthesize the next sentence while the current one plays."""
+        parts = (words for words in map(plain, parts) if words)
         first = next(parts, None)
         pcm = tts.synthesize(first) if first is not None else b""
         while first is not None:
@@ -833,8 +882,9 @@ class VoiceController:
                         waited = time.perf_counter() - self._waiting_since
                         self.first_word_ms.append(waited * 1000)
                         self._waiting_since = None
-                assert self._out is not None
-                self._out.play(pcm, tts.rate, done.set)
+                played = self._sound(pcm, tts.rate, done.set)
+            if not played:
+                break
             if started:
                 self._rearm()  # The wake word is muted while Zoro speaks (D33).
             self._changed()
@@ -852,11 +902,16 @@ class VoiceController:
     def _live(self, generation: int, capture: Capture) -> bool:
         return generation == self._generation and self._capture is capture
 
-    def _partials(self, generation: int, capture: Capture, *, wake: bool = False) -> None:
+    def _partials(
+        self, generation: int, capture: Capture, *, wake: bool = False, ends: bool = False
+    ) -> None:
         """Re-decode the growing buffer while listening; one decode at a time, stale ones
         dropped. After the wake word, Silero VAD also ends the capture after 1.0 s of silence.
         On the CPU a decode takes longer than the interval, so there are no live partials."""
         stt = self._stt
+        if stt is not None and getattr(stt, "follows", False):
+            self._follow(generation, capture, stt, ends or wake, wake)
+            return
         if stt is not None and self.settings.vad_partials and not wake:
             self._pause_decodes(generation, capture, stt)
             return
@@ -903,6 +958,76 @@ class VoiceController:
             # time and a release rarely waits for a whole partial (measured, M7).
             next_at = time.perf_counter() + self._partial_s
 
+    def _follow(
+        self, generation: int, capture: Capture, stt: SpeechToText, ends: bool, wake: bool
+    ) -> None:
+        """D229, for an engine that is fast on every computer. The words appear while the person
+        speaks; at each pause they are decoded once more and kept, so the end has nothing left to
+        do; and a pause ends the sentence only when it is longer than thinking takes."""
+        began = time.perf_counter()
+        decoded_end, next_at, text = 0.0, began + self._partial_s, ""
+        while True:
+            until = time.perf_counter() + min(_VAD_STEP_S, self._partial_s)
+            with self._lock:
+                while self._live(generation, capture) and time.perf_counter() < until:
+                    self._held.wait(until - time.perf_counter())
+                if not self._live(generation, capture):
+                    return
+                kept = self._kept_part(generation)
+            now, pcm = time.perf_counter(), capture.pcm()
+            rest = pcm[kept[0] :]
+            silence = stt.trailing_silence(rest)
+            if silence is None:
+                if not text and ends and now - began >= self._patience(wake):
+                    self._log.add("heard", "Nothing heard; nothing was sent")
+                    return self._end_capture(generation, discard=True)
+                if not text:
+                    continue
+                silence = len(rest) / BYTES_PER_SECOND
+            end = len(pcm) / BYTES_PER_SECOND - silence
+            enough = len(rest) > MIN_SPEECH_S * BYTES_PER_SECOND
+            fresh = enough and end > decoded_end + _REUSE_SLACK_S
+            paused = silence >= PAUSE_S
+            if fresh and (paused or now >= next_at):
+                part = stt.transcribe(rest, partial=not paused)
+                whole = _joined(kept[1], part)
+                text = self._meant(whole.text, capture, stt, pcm)
+                with self._lock:
+                    if paused:  # Kept even if released meanwhile; `_reusable` checks it.
+                        decoded_end, self._pause = end, (generation, end, whole)
+                        if len(rest) > PART_S * BYTES_PER_SECOND:
+                            self._kept = (generation, len(pcm), whole)
+                    if not self._live(generation, capture):
+                        return
+                    self._partial = text
+                next_at = time.perf_counter() + self._partial_s
+                self._changed()
+            if not ends or not paused:
+                continue
+            if not text:  # A cough, a door, or only "Hello Zoro" so far.
+                if now - began >= self._patience(wake):
+                    self._log.add("heard", "Nothing heard; nothing was sent")
+                    return self._end_capture(generation, discard=True)
+                continue
+            over = text.rstrip().endswith((".", "?", "!", "\u2026")) and not goes_on(text)
+            if silence >= (END_S if over else THINK_S):
+                return self._end_capture(generation)
+
+    def _patience(self, wake: bool) -> float:
+        return self.wake_no_speech_s if wake else NO_SPEECH_S
+
+    def _kept_part(self, generation: int) -> tuple[int, Transcript | None]:
+        """Under _lock: how many bytes are done with, and what they said."""
+        if self._kept is None or self._kept[0] != generation:
+            return 0, None
+        return self._kept[1], self._kept[2]
+
+    @staticmethod
+    def _meant(text: str, capture: Capture, stt: SpeechToText, pcm: bytes) -> str:
+        """The request in what was written down; empty when it was only a sound."""
+        text = tidy(without_phrase(text) if capture.before else text)
+        return "" if only_noise(text, lambda: stt.speech_s(pcm)) else text
+
     def _pause_decodes(self, generation: int, capture: Capture, stt: SpeechToText) -> None:
         """D120.1 (off by default): no timer partials. Every 250 ms Silero VAD looks at the
         buffer; after new speech followed by a pause, one decode runs at final quality, so the
@@ -939,15 +1064,21 @@ class VoiceController:
         """The pause decode, if the whole capture has no speech after the audio it decoded."""
         with self._lock:
             stored, self._pause = self._pause, None
+            done = self._kept_part(generation)[0]
         if stored is None or stored[0] != generation:
             return None
         pcm = capture.pcm()
-        silence = stt.trailing_silence(pcm)
+        silence = stt.trailing_silence(pcm[done:])
         if silence is None:
-            return None
+            return stored[2] if done else None  # Quiet since the last part.
         if len(pcm) / BYTES_PER_SECOND - silence > stored[1] + _REUSE_SLACK_S:
             return None  # More speech came after the pause: never a stale transcript.
         return stored[2]
+
+    def _doubt(self, stt: SpeechToText) -> float:
+        """Below this certainty the words are shown and read back, and not sent (D32)."""
+        chosen = self.settings.readback_logprob
+        return chosen if chosen is not None else float(getattr(stt, "doubt", READBACK_LOGPROB))
 
     def _final(self, generation: int, capture: Capture) -> None:
         stt = self._stt
@@ -955,20 +1086,21 @@ class VoiceController:
             if stt is None or capture.seconds < MIN_SPEECH_S:
                 self._log.add("heard", "Too short; nothing was sent")
                 return
-            reused = (
-                self._reusable(generation, capture, stt) if self.settings.vad_partials else None
-            )
-            transcript = reused or stt.transcribe(capture.pcm(), partial=False)
+            follows = getattr(stt, "follows", False)
+            reuse = follows or self.settings.vad_partials
+            transcript = self._reusable(generation, capture, stt) if reuse else None
+            if transcript is None:
+                with self._lock:
+                    done, before = self._kept_part(generation)
+                rest = stt.transcribe(capture.pcm()[done:], partial=False)
+                transcript = _joined(before, rest)
             self.final_ms.append((time.perf_counter() - self._released_at) * 1000)
-            if capture.before:
-                transcript = replace(transcript, text=without_phrase(transcript.text))
+            meant = self._meant(transcript.text, capture, stt, capture.pcm())
+            transcript = replace(transcript, text=meant)
             if not transcript.text:
                 self._log.add("heard", "Nothing heard; nothing was sent")
                 return
-            confident = (
-                transcript.avg_logprob >= self.settings.readback_logprob
-                and transcript.words >= MIN_WORDS
-            )
+            confident = transcript.avg_logprob >= self._doubt(stt) and transcript.words >= MIN_WORDS
             with self._lock:
                 if generation != self._generation or self._closed:
                     return

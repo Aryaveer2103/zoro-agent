@@ -1,24 +1,39 @@
 <p align="center"><img src="docs/media/pointer.webp" width="220" alt="The Zoro pointer: a red mouse pointer with two eyes. It looks around and blinks."></p>
 <h1 align="center">The open-source AI that runs your computer.</h1>
-<p align="center">Say “Mia's birthday is on Saturday. Book a place and make the invitation.” Zoro does it in your browser and your apps.</p>
+<p align="center">Say what you want. Zoro clicks, types and reads in your browser, your apps and your files,<br>with the AI plan you already pay for.</p>
 
 <p align="center">
-<a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.7/zoro-white-1080p.mp4">
+<a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.9/zoro-white-1080p.mp4">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/media/film-black.webp">
-<img src="docs/media/film-white.webp" width="960" alt="The film: a red pointer wakes up, books a table on a website, turns a photo, puts it on an invitation, does three jobs at once and sits down in the Z of Zoro">
+<img src="docs/media/film-white.webp" width="960" alt="The film: a red pointer wakes up, books a table on a website, turns a photo, makes an invitation, lives on a desktop as a small companion, and sits down in the Z of Zoro">
 </picture>
 </a>
-<br><sub>The whole film, 50 seconds with sound: <a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.7/zoro-white-1080p.mp4">white</a> or <a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.7/zoro-black-1080p.mp4">black</a></sub>
+<br><sub>The whole film, 68 seconds with sound: <a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.9/zoro-white-1080p.mp4">white</a> or <a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.9/zoro-black-1080p.mp4">black</a></sub>
 </p>
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Aryaveer2103/zoro-agent/main/install.sh | bash
 ```
 
-<p align="center"><b>Linux, alpha.</b> 64-bit Intel or AMD. No root needed. <a href="install.sh">Read the script</a> or see <a href="#install">what it installs</a>.</p>
+<p align="center"><b>One command, everything included.</b> Linux, alpha, 64-bit Intel or AMD. <a href="install.sh">Read the script</a> or see <a href="#install">what it installs</a>.</p>
 
-## What you can say
+## It lives on your desktop
+
+A small Zoro sits on your screen, wherever you put it. Click it, say what should happen in the window in front of you, and get a coffee.
+It works on in that one app for up to 30 minutes. Sending, deleting and paying wait for your yes.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/pet-black.webp"><img src="docs/media/pet-white.webp" width="960" alt="The small pointer is dragged across a desktop, clicked and told: Invite everyone on this list. It writes the invitation alone, waits before Send, and smiles when it is sent"></picture></p>
+
+<sub>On Hyprland and Sway. It is off until you switch it on in Settings.</sub>
+
+## Type it, or say it
+
+Both start the same work. Press **Ctrl+Alt+V** and speak, say “Hello Zoro”, or type. Speech is recognised on your computer, without a graphics card.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/say-black.webp"><img src="docs/media/say-white.webp" width="960" alt="The same request, first typed into Zoro and then spoken"></picture></p>
+
+## What you can ask for
 
 <table>
 <tr>
@@ -53,27 +68,39 @@ curl -fsSL https://raw.githubusercontent.com/Aryaveer2103/zoro-agent/main/instal
 </tr>
 </table>
 
-<sub>The windows are recordings of Zoro at work, faster than it was. The websites and names are made up for the demo.</sub>
+<sub>The windows are recordings of Zoro at work, sped up or with the waiting left out. The websites, the mail app and the names are made up for the demo.</sub>
+
+## Why Zoro
+
+**Your plan, not ours.** Use the ChatGPT, Claude, Grok or Google plan you already pay for, an API key, or a model on your own computer.
+Zoro has no account and costs nothing.
+
+**It works behind you.** Zoro uses an app in the background while your window, pointer and keyboard stay yours. On Hyprland.
+
+**It learns the job.** The first time, a model thinks. After that the steps can become a shortcut: 0.5 s instead of 6.1 s, without a model.
+
+**You can take it back.** One click undoes every file change of a task.
+
+## Make it yours
+
+Ten colour schemes, your own two colours or those of your desktop. Moving backgrounds, your own picture or clip. A look can be saved as a file and
+given to a friend.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/looks-black.webp"><img src="docs/media/looks-white.webp" width="820" alt="One window of Zoro in four looks; the pointer takes the colour of each"></picture></p>
 
 ## Why it is fast
 
 | | | Measured |
 | --- | --- | --- |
-| **0.17 s** | for a click that is checked before and after | Median of 20 presses in a window with about 1,500 controls, until the effect was read back. 0.97 s two versions ago |
+| **0.17 s** | for a click that is checked before and after | Median of 20 presses in a window with about 1,500 controls, until the effect was read back. 0.97 s before alpha.6 |
 | **0.5 s** | for a job it has learned, instead of 6.1 s | Sorting twelve files, from Send to done, without the time for your OK |
 | **0 tokens** | the second time | The learned job runs without a model. The first time took 7,400 tokens |
 
 One laptop. [How it was measured, and every result](docs/BENCHMARKS.md), also the bad ones.
 
-## Why Zoro
-
-- **It listens on your computer.** Hold a key, or say “Hello Zoro”. Speech is recognised here, and listening uses no tokens.
-- **It sees.** When a program does not say what is on it, Zoro looks at a picture of that one window.
-- **It works behind you.** Your window, pointer and keyboard stay yours while it works in another app. On Hyprland.
-- **It learns.** After a job has worked, its steps can become a shortcut that needs no model.
-- **It uses your own model.** No Zoro account, no Zoro subscription, nothing to pay here.
-
 ## Models
+
+Any of these can do the thinking:
 
 | Kind | Works with |
 | --- | --- |
@@ -86,8 +113,9 @@ Other models do less well.
 
 ## Install
 
-The command above puts Zoro and its own browser into your home folder, about 1.5 GB. If your system lacks a package for the
-window, it prints the command for Arch, Debian, Fedora or Ubuntu.
+One command gets everything: Zoro, its own browser, the voice files and the packages your system lacks (Arch, Debian, Fedora, Ubuntu).
+It shows that last command first, and your system asks for your password. The rest needs no root and stays in your home folder, about
+2.3 GB. Then the window opens and you choose a model.
 
 ```bash
 zoro demo         # a real sort and its undo, without an account or a model

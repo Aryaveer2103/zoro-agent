@@ -232,6 +232,30 @@ class Hyprland:
         text = f"[workspace name:{WORKSPACE} silent] {command}"
         self._do(f"hl.dsp.exec_cmd({_lua(text)})", f"exec {text}")
 
+    # Keys that Zoro adds while it runs (D226).
+
+    def binds(self) -> Any:
+        return self._json("binds")
+
+    def bind(self, held: list[str], key: str, command: str, note: str) -> bool:
+        lua = (
+            f"eval hl.bind({_lua(' + '.join([*held, key]))}, hl.dsp.exec_cmd({_lua(command)}), "
+            f"{{ description = {_lua(note)} }})"
+        )
+        if self._ask(lua).strip() == "ok":
+            return True
+        plain = f"keyword bindd {' '.join(held)},{key},{note},exec,{command}"
+        return self._ask(plain).strip() == "ok"
+
+    def unbind(self, held: list[str], key: str) -> None:
+        if self._ask(f"eval hl.unbind({_lua(' + '.join([*held, key]))})").strip() != "ok":
+            self._ask(f"keyword unbind {' '.join(held)},{key}")
+
+    def events(self) -> socket.socket:
+        connection = _connect(self._path.with_name(".socket2.sock"))
+        connection.settimeout(None)
+        return connection
+
     def layout(self) -> str:
         keyboards = self._json("devices").get("keyboards", [])
         # Zoro's own keyboard is a US one and says nothing about the person's.

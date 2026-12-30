@@ -214,9 +214,9 @@ def test_timers_and_listeners_are_bounded(browser):
         adds = page.evaluate("adds")
         for _ in range(50):
             page.evaluate("ZoroMark.setState('thinking')")
-            assert page.evaluate("pending.size") == 1
+            assert page.evaluate("pending.size") <= 2  # The beat, and the next blink.
             page.evaluate("ZoroMark.setState('idle')")
-            assert page.evaluate("pending.size") == 0
+            assert page.evaluate("pending.size") <= 1
         page.evaluate("ZoroMark.setState('working')")
         page.evaluate("window.dispatchEvent(new Event('blur'))")
         assert page.evaluate("pending.size") == 0

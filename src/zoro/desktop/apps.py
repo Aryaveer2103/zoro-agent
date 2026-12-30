@@ -38,6 +38,7 @@ class AllowList:
         self._apps = apps
         self._by_name = {a.name: a for a in apps}
         self._processes = frozenset(a.process for a in apps)
+        self._lent = ""  # D231: the app of the window that the person handed to this task.
 
     @classmethod
     def load(cls, path: Path) -> "AllowList":
@@ -67,7 +68,16 @@ class AllowList:
         return cls(apps)
 
     def allows(self, process: str) -> bool:
-        return process.casefold() in self._processes
+        name = process.casefold()
+        return name in self._processes or (bool(name) and name == self._lent)
+
+    def lend(self, process: str) -> None:
+        """Only from the person's own click, and only until the task ends (`lend("")`)."""
+        self._lent = process.casefold()
+
+    @property
+    def empty(self) -> bool:
+        return not self._apps and not self._lent
 
     def entry(self, name: str) -> App | None:
         return self._by_name.get(name)
