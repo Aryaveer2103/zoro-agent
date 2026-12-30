@@ -13,7 +13,7 @@
 
 <p align="center">
 <a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.6/zoro-film-1080p60.mp4"><img src="docs/media/film.webp" width="960" alt="Zoro shows its plan, files fly into three folders, one press on Undo brings them all back. Click for the whole film with sound."></a>
-<br><sub><a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.6/zoro-film-1080p60.mp4">Watch the film</a>, 48 seconds, with sound</sub>
+<br><sub><a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.6/zoro-film-1080p60.mp4">Watch the film</a>, 48 seconds with sound (MP4, 60 MB)</sub>
 </p>
 
 ```bash
