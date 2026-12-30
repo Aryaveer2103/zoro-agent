@@ -12,6 +12,7 @@ from zoro.tools.documents import formats
 from zoro.tools.registry import ToolRegistry
 from zoro.tools.workspace.capability import WorkspaceCapability
 from zoro.tools.workspace.contracts import WorkspaceCreateResult, create_path
+from zoro.tools.workspace.tools import files_read_by
 from zoro.tools.workspace.write_capability import WorkspaceWriteCapability
 
 _PART_CHARS = 6000
@@ -66,10 +67,15 @@ def register_document_tools(
     writer: WorkspaceWriteCapability | None,
 ) -> None:
     if reader is not None:
-        granted = reader
+        granted, files = reader, files_read_by(registry)
 
         async def read(args: DocumentReadArgs) -> DocumentText:
             data = await granted.read_bytes(args.path)
+
+            async def now() -> str:
+                return hashlib.sha256(await granted.read_bytes(args.path)).hexdigest()
+
+            files.shown(args.path, hashlib.sha256(data).hexdigest(), now)
             try:
                 async with asyncio.timeout(_PARSE_S):
                     text = await asyncio.to_thread(formats.read, args.path, data)

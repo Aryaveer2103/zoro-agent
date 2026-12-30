@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "zoro-agent"
-version = "1.0.0a6"
+version = "1.0.0a7"
 description = "A computer assistant that asks before it changes anything, shows its work and can undo it"
 readme = "README.md"
 license = "GPL-3.0-or-later"

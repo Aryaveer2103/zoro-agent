@@ -36,6 +36,7 @@ FORM = {"first": "Ada", "last": "Keller", "city": "Bremen", "newsletter": True, 
     "task, key, value",
     [
         ("context", "archived", ["May report"]),
+        ("menus", "turned", ["Turn right"]),
         ("double", "opened", ["Emma"]),
         ("drag", "done", ["Write tests"]),
         ("slider", "applied", 70),

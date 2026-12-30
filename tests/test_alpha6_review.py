@@ -316,7 +316,7 @@ def test_a_route_without_a_gateway_is_a_network(name, there, monkeypatch):
 
 
 async def _behind(fake, **step):
-    fake.foreground_hwnd = 13
+    fake.foreground_hwnd = 11  # Their mail. In Zoro's own window it means: they answered (D221).
     async with desktop(fake) as (_, registry, _f):
         listed = await run(registry, "desktop.list_windows")
         seen = await observe(registry, window_id=listed["windows"][0]["id"])

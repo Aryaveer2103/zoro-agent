@@ -125,6 +125,106 @@ async def test_zoro_waits_while_the_person_types_and_stops_if_that_goes_on():
         assert len(fake.performed) == 1
 
 
+@pytest.mark.parametrize("behind", ["the app", "their mail"])
+async def test_an_answer_in_zoros_own_window_gives_the_keyboard_back_to_where_they_came_from(
+    behind,
+):
+    fake = FakeDesktop(can_hide=True)
+    async with desktop(fake) as (_, registry, _fake):
+        size = element(await observe(registry), "Size")["id"]
+        if behind == "their mail":
+            fake.windows_list.insert(0, fake.windows_list.pop(1))
+        fake.foreground_hwnd = 13  # The card was answered in Zoro's window.
+        menu = {"steps": [{"element_id": size, "action": "expand"}]}
+        if behind == "the app":
+            assert (await run(registry, "desktop.steps", **menu))["ran"] == 1
+            assert fake.performed and fake.foreground_hwnd == 10
+        else:
+            assert await refused(registry, "desktop.steps", **menu) == "desktop_not_foreground"
+            assert not fake.performed and fake.foreground_hwnd == 13
+
+
+async def test_a_step_that_works_behind_their_window_does_not_bring_the_app_to_the_front():
+    fake = FakeDesktop(can_hide=True)
+    async with desktop(fake) as (_, registry, _fake):
+        add = element(await observe(registry), "Add one")["id"]
+        fake.foreground_hwnd = 13  # They answered, and go on writing in Zoro's window.
+        assert (await run(registry, "desktop.invoke", element_id=add))["done"]
+        assert fake.performed and fake.foreground_hwnd == 13
+
+
+async def test_nobody_loses_the_keyboard_while_they_write_in_zoros_window():
+    fake = FakeDesktop(can_hide=True)
+    async with desktop(fake, pause_s=0.2) as (_, registry, _fake):
+        size = element(await observe(registry), "Size")["id"]
+        fake.foreground_hwnd = 13
+        fake.quiet = lambda seconds: False
+        menu = {"steps": [{"element_id": size, "action": "expand"}]}
+        said = await refused(registry, "desktop.steps", **menu)
+        assert said in ("desktop_person_active", "desktop_not_foreground")
+        assert not fake.performed and fake.foreground_hwnd == 13
+
+
+def _with_menu(fake, *, wrong=False, moved=0):
+    """Expanding "Size" shows an entry; going to another window closes it, as in every toolkit."""
+
+    def effect(kind, *what):
+        if kind == "expand" and what[0] == (42, 9):
+            again = len(fake.performed) > 1
+            name = "Delete all" if wrong and again else "Turn right"
+            down = moved if again else 0
+            place = (120, 410 + down, 320, 430 + down)
+            entry = node((-1, 1), "menuitem", name, place, actions=("invoke",), popup=True)
+            fake.trees[10] += [entry]
+
+    fake.effect = effect
+
+
+async def _approved_in_zoro(fake):
+    fake.foreground_hwnd = 13
+    fake.trees[10] = [n for n in fake.trees[10] if not n.popup]
+
+
+@pytest.mark.parametrize("moved", [0, 7])
+async def test_a_menu_that_closed_because_the_person_said_yes_is_opened_again(moved):
+    fake = FakeDesktop(can_hide=True)
+    _with_menu(fake, moved=moved)
+    async with desktop(fake) as (_, registry, _fake):
+        size = element(await observe(registry), "Size")["id"]
+        opened = await run(
+            registry, "desktop.steps", steps=[{"element_id": size, "action": "expand"}]
+        )
+        entry = next(e for e in opened["now"]["changed"] if e["name"] == "Turn right")["id"]
+        prepared = prepare(
+            registry, "desktop.steps", steps=[{"element_id": entry, "action": "invoke"}]
+        )
+        await _approved_in_zoro(fake)
+        assert (await prepared.execute()).done
+        assert [p[1:3] for p in fake.performed] == [
+            ((42, 9), "expand"),
+            ((42, 9), "expand"),
+            ((-1, 1), "invoke"),
+        ]
+
+
+async def test_another_entry_at_that_place_is_not_pressed_when_the_menu_is_opened_again():
+    fake = FakeDesktop(can_hide=True)
+    _with_menu(fake, wrong=True)
+    async with desktop(fake) as (_, registry, _fake):
+        size = element(await observe(registry), "Size")["id"]
+        opened = await run(
+            registry, "desktop.steps", steps=[{"element_id": size, "action": "expand"}]
+        )
+        entry = next(e for e in opened["now"]["changed"] if e["name"] == "Turn right")["id"]
+        prepared = prepare(
+            registry, "desktop.steps", steps=[{"element_id": entry, "action": "invoke"}]
+        )
+        await _approved_in_zoro(fake)
+        with pytest.raises(ToolError):
+            await prepared.execute()
+        assert all(p[2] == "expand" for p in fake.performed)
+
+
 async def test_typing_in_another_window_does_not_stop_a_press_behind_it():
     async with desktop(pause_s=0.0) as (_, registry, fake):
         shot = await observe(registry)

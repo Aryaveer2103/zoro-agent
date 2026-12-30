@@ -168,6 +168,7 @@ class OfferedRegistry(ToolRegistry):
     def __init__(self, inner: ToolRegistry, goal: str):
         super().__init__()
         self._inner = inner
+        self.read_files = inner.read_files
         steps = any(s.name == "desktop.steps" for s in inner.specs())
         self.all = [
             s

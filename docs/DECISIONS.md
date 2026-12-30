@@ -1,5 +1,35 @@
 # Architectural decisions
 
+## 2026-12-30: D224 Zoro's browser does not take the keyboard away
+
+Found while the letter of the film was recorded: a new window gets the focus on Hyprland and Sway, so the visible browser took the
+keyboard from the person in the middle of a word. Zoro now notes which window they work in, and gives it the focus back as soon as
+its browser's window has it. Only that window, only from its own browser, and only then: a person who goes somewhere else is not
+pulled back, and from Zoro's own window the browser opens in front as before. If the compositor does not answer, nothing happens.
+
+## 2026-12-30: D223 A file that changed after Zoro read it
+
+The two wrong "done" of the benchmark of alpha.6 were answers from a file that another program had changed after it was read. A
+model does not look again by itself. Code now remembers the version of every file that a task has read (text, PDF, Word, Excel).
+Before an answer is taken, before the person is asked about an action and once more after they agreed, it compares the versions with
+the disk. If one is different or gone, the model is told which file, and has to read it again. Zoro's own writes do not count. A file
+that changes all the time, such as a log, is asked for twice and then the newest reading is good enough. At the last step, when
+no new reading is possible, the task ends as not done instead of with an old answer. An unchanged file costs no extra turn.
+
+## 2026-12-30: D222 Menus that close when the person says yes, and lines that become paragraphs
+
+In GIMP a menu closes as soon as the person clicks on the card, so the entry that they agreed to was gone. Zoro opens the menu again
+with the same steps that they had approved to open it, and compares the entry with the card: name, role and path. Entries of a
+GTK 3 menu bar now count as entries of an open menu; their place on the screen may differ, unless two entries have the same name. Another
+entry is never pressed. And: LibreOffice makes a paragraph from each line. Text that was set and then read back as paragraphs is
+the same text and no longer counts as a failure.
+
+## 2026-12-30: D221 The window gets the focus back after a card
+
+The person answers the card in Zoro's window, so that window is in front, and a step that needs its target in front was refused.
+Zoro now gives the focus back to the approved window, only when its own window is in front and the approved target was there before. Not for steps that work behind the person's window, and not
+while they are still typing there: the full gate run found that the first version also moved the focus then.
+
 ## 2026-12-30: D220 What is real in the film
 
 The owner asked for designed 3D scenes instead of a plain recording, so the film mixes both. Real recordings: the Zoro window with

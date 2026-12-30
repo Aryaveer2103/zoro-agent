@@ -54,3 +54,32 @@ def test_a_flood_of_other_messages_cannot_hold_the_reading_for_ever(monkeypatch)
 
     with pytest.raises(DesktopError):
         Bundle(0.2).states([Ref(":1.5", "/a/1")])
+
+
+@pytest.mark.parametrize(
+    "after, taken",
+    [
+        (["Title", "The Orangery", "3 pm"], True),  # An office program makes paragraphs of lines.
+        (["The Orangery", "3 pm", "By bus"], True),
+        (["The Orangery", "Old text", "3 pm"], False),
+        (["The Orangery"], False),
+    ],
+)
+def test_lines_that_became_paragraphs_count_as_the_text_that_was_set(after, taken):
+    from zoro.desktop.bundle import Ref
+
+    backend, box = object.__new__(AtspiBackend), Ref(":1.1", "/box")
+    lines = {Ref(":1.1", f"/{n}"): text for n, text in enumerate(after)}
+
+    class Asked:
+        def texts(self, refs, most):
+            return [lines.get(r, "")[:most] for r in refs]
+
+        def children(self, refs, most):
+            assert refs == [box]
+            return [list(lines)]
+
+    backend._bundle = Asked()
+    field = next(iter(lines))
+    assert backend._holds(field, "The Orangery\n3 pm", box) is taken
+    assert backend._holds(field, after[0], box) is True

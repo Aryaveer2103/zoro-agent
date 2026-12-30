@@ -3,6 +3,14 @@
 The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## 1.0.0-alpha.7 (2026-12-30)
+
+- A file that another program changed after Zoro read it is read again before Zoro answers or acts.
+- A menu that closed because you clicked on the card is opened again, and the entry is compared with the card.
+- After you answered a card in Zoro's window, the app gets the keyboard back for the step you allowed.
+- Zoro's browser opens without taking the keyboard away from the window you are typing in (Hyprland and Sway).
+- Text with several lines in LibreOffice is no longer taken for a failure because it became paragraphs.
+
 ## 1.0.0-alpha.6 (2026-12-30)
 
 - Real apps: more tasks in LibreOffice, GIMP, Obsidian and Files are finished, with fewer steps.

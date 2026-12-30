@@ -57,6 +57,7 @@ from zoro.tools.browser.representations import (
     visible_text,
 )
 from zoro.tools.browser.trust import DestinationTrust
+from zoro.tools.browser.window import keep_the_keyboard
 
 _NET_ERROR = re.compile(r"net::ERR_[A-Z_]+")
 _INTERRUPTED = "interrupted by another navigation"
@@ -161,6 +162,7 @@ class PlaywrightBackend:
         self._typed: list[ElementHandle] = []  # Fields of the page itself that Zoro filled.
         self._expecting_download = False
         self._notice: str | None = None
+        self._keyboard: asyncio.Task[None] | None = None  # D224
         self._snapshot = first_snapshot
         self._kept_text: tuple[tuple[int, str, int], float, str] | None = None
         self._popup_tasks: set[asyncio.Task[None]] = set()
@@ -175,6 +177,7 @@ class PlaywrightBackend:
             proxy_url = self.egress_proxy or (self._gate.proxy_url if self._gate else None)
             proxy = ProxySettings(server=proxy_url, bypass="<-loopback>") if proxy_url else None
             shown = _NO_WAY_AROUND + ([] if self.headless else display_arguments())
+            self._keyboard = None if self.headless else keep_the_keyboard()
             if self.profile_dir is None:
                 self._browser = await self._playwright.chromium.launch(
                     headless=self.headless, proxy=proxy, args=shown
@@ -215,6 +218,8 @@ class PlaywrightBackend:
         await self.aclose()
 
     async def aclose(self) -> None:
+        if self._keyboard is not None:
+            self._keyboard.cancel()
         try:
             if self._popup_tasks:
                 await asyncio.gather(*self._popup_tasks)

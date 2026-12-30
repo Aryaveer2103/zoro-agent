@@ -361,6 +361,7 @@ class DesktopController:
         self._left_out: set[tuple[RuntimeId, str, str]] = set()
         self._views: dict[str, View] = {}
         self._looked: Overview | None = None
+        self._menu: tuple[tuple[Step, ...], frozenset[RuntimeId]] = ((), frozenset())
         # Whether pictures may go to the chosen model now. Set with the look tools (D209).
         self.sends_pictures: Callable[[], bool] = lambda: False
         self._view_seq = 0
@@ -434,6 +435,72 @@ class DesktopController:
                 "Your system is asking for a password or a permission. Answer it yourself first",
             )
 
+    async def _hand_back(self, hwnd: int, steps: tuple[Step, ...] = ()) -> None:
+        """D221: whoever answers a card is in Zoro's own window for that moment. The app they came
+        from gets the keyboard back before an approved step in it; any other window stays behind.
+        A step that Zoro can do behind the person's window leaves the focus alone."""
+        behind = bool(steps) and not any(_needs_front(s) for s in steps)
+
+        def job(b: DesktopBackend) -> bool:
+            """Whether the person is still typing or moving the mouse in Zoro's window."""
+            if behind and b.background():
+                return False
+            front = b.window(b.foreground())
+            if front is None or front.hwnd == hwnd or not b.owned(front.pid):
+                return False
+            before = next((w for w in b.windows(MAX_WINDOWS) if not b.owned(w.pid)), None)
+            if before is None or before.hwnd != hwnd:
+                return False
+            if not b.quiet(0.3):
+                return True
+            self._free(b)
+            b.focus_window(hwnd)
+            return False
+
+        end = asyncio.get_running_loop().time() + self._pause_s
+        while await self._worker.call(job, self._act_s):
+            if asyncio.get_running_loop().time() >= end:
+                return  # They go on writing there: the step then says that it needs the front.
+            await asyncio.sleep(0.05)
+
+    async def _note_menu(self, step: Step) -> None:
+        """Remember how the open menu was reached: by approved steps that only open something."""
+
+        def job(b: DesktopBackend) -> frozenset[RuntimeId]:
+            tree = b.tree(step.binding.hwnd, MAX_NODES, MAX_DEPTH)
+            return frozenset(n.runtime_id for n in tree.nodes if n.popup)
+
+        way, inside = self._menu
+        self._menu = ((), frozenset())
+        if step.binding.role not in ("menu", "combobox") or step.action not in ("invoke", "expand"):
+            return
+        with contextlib.suppress(DesktopError):
+            if entries := await self._worker.call(job, self._observe_s):
+                deeper = step.binding.popup and step.binding.runtime_id in inside
+                self._menu = ((*way, step) if deeper else (step,), entries)
+
+    async def _menu_again(self, binding: ElementBinding) -> None:
+        """D222: saying yes in Zoro's window closes the menu of the app. When the approved entry was
+        in it, the approved steps that opened it are done again, and nothing else. The entry itself
+        is compared with the card afterwards, as always."""
+        way, inside = self._menu
+        if not way or binding.runtime_id not in inside or way[0].binding.hwnd != binding.hwnd:
+            return
+
+        def there(b: DesktopBackend, wanted: ElementBinding) -> bool:
+            node = b.find(wanted.hwnd, wanted.runtime_id)
+            return node is not None and not node.offscreen
+
+        if await self._worker.call(lambda b: there(b, binding), self._observe_s):
+            return
+        wanted = [*(s.binding for s in way[1:]), binding]
+        for step, then in zip(way, wanted, strict=True):
+            await self._do(step.binding, step.action, step.value, still=False, again=True)
+            for _ in range(30):
+                if await self._worker.call(lambda b, n=then: there(b, n), self._observe_s):  # type: ignore[misc]
+                    break
+                await asyncio.sleep(0.05)
+
     async def _calm(self, hwnd: int, mouse: bool) -> None:
         """Pause while the person uses the mouse, or types in that window."""
 
@@ -476,7 +543,9 @@ class DesktopController:
         if node is None:
             raise DesktopError("desktop_element_gone", "The element is gone; observe again")
         same = (node.role, node.name) == (binding.role, binding.name)
-        if not same or (still and node.rect != binding.rect):
+        # A menu has no known place, and it may open a little elsewhere the next time (D222).
+        placed = not (node.popup and binding.popup and not binding.twin)
+        if not same or (still and placed and node.rect != binding.rect):
             raise DesktopError(
                 "desktop_element_moved", "The element changed since the snapshot; observe again"
             )
@@ -769,6 +838,7 @@ class DesktopController:
         return view
 
     async def click_at(self, view: View, x: int, y: int) -> ActionResult:
+        await self._hand_back(view.hwnd)
         at = (view.rect[0] + x // view.scale, view.rect[1] + y // view.scale)
 
         def job(b: DesktopBackend) -> Any:
@@ -948,8 +1018,12 @@ class DesktopController:
                 )
 
     async def act(self, binding: ElementBinding, action: str, value: Value = None) -> ActionResult:
+        await self._hand_back(binding.hwnd, (Step(action, binding, value),))
+        await self._menu_again(binding)
         async with self._watching(binding.hwnd) as eyes:
-            return await self._act(binding, action, value, eyes)
+            result = await self._act(binding, action, value, eyes)
+        await self._note_menu(Step(action, binding, value))
+        return result
 
     async def _act(
         self, binding: ElementBinding, action: str, value: Value, eyes: Any
@@ -1001,8 +1075,12 @@ class DesktopController:
     async def steps(self, steps: tuple[Step, ...]) -> StepsResult:
         """D193: a short list that was approved as a whole. Every element is checked before the
         first step and again right before its own; the first surprise ends the list."""
+        await self._hand_back(steps[0].binding.hwnd, steps)
+        await self._menu_again(steps[0].binding)
         async with self._watching(steps[0].binding.hwnd) as eyes:
-            return await self._steps(steps, eyes)
+            result = await self._steps(steps, eyes)
+        await self._note_menu(steps[max(0, result.ran - 1)])
+        return result
 
     async def _steps(self, steps: tuple[Step, ...], eyes: Any) -> StepsResult:
         first = steps[0].binding
@@ -1653,7 +1731,18 @@ def _view(element_id: str, node: RawNode, monitors: list[Monitor]) -> ElementVie
     )
 
 
-def _opens_menu(node: RawNode, action: str, value: Value, strokes: tuple[Stroke, ...] = ()) -> bool:
+def _needs_front(step: Step) -> bool:
+    binding, action, value = step.binding, step.action, step.value
+    if action in _MOUSE or _needs_click(binding, action):
+        return True
+    if action == "send_keys":
+        return bool(_MENU_KEYS.search(str(value)))
+    return _opens_menu(binding, action, value)
+
+
+def _opens_menu(
+    node: RawNode | ElementBinding, action: str, value: Value, strokes: tuple[Stroke, ...] = ()
+) -> bool:
     """D215: a menu gets the keyboard as soon as it is open, also in a window in the background."""
     if action == "send_keys":
         return any(s in (("vk", 0x79), ("chord", "SHIFT+F10")) for s in strokes)
@@ -1879,6 +1968,7 @@ _CONTENT = frozenset(
 _DRAWN = frozenset({"canvas", "image", "drawingarea", "document", "panel", "custom", "window"})
 ZOOM_SIZE = (320, 200)
 NEAR = 32  # Points of the screen between two answers that mean the same place (D209).
+_MENU_KEYS = re.compile(r"\{(SHIFT\+)?F10\}", re.IGNORECASE)
 _MOUSE = {"right_click": "right", "double_click": "double", "drag": "drag", "scroll": "scroll"}
 _WORDS = frozenset({"text", "listitem", "dataitem", "treeitem", "hyperlink", "group"})
 _UNSURE = frozenset({"desktop_action_failed", "desktop_timeout"})  # It may have happened.

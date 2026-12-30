@@ -219,6 +219,7 @@ class _Seen:
     role: str = ""
     below: list[Ref | None] | None = None
     faces: tuple[str, ...] = ()
+    menu: bool = False  # In a menu that a menu bar opened: GTK 3 lists it under its entry there.
 
 
 @dataclass
@@ -445,6 +446,7 @@ class AtspiBackend:
         actions: list[str],
         value: float | None = None,
         text: str = "",
+        menu: bool = False,
     ) -> tuple[RawNode, str]:
         """One control from its raw answers, and the toolkit's own word for its role."""
         kind, (number, name, faces) = self._a.StateType, known
@@ -454,7 +456,7 @@ class AtspiBackend:
             return bool(flags >> int(state) & 1)
 
         box: Rect = (window.rect[0], window.rect[1], window.rect[0], window.rect[1])
-        popup = bool(path) and path[0] < 0
+        popup = menu or (bool(path) and path[0] < 0)
         if extents is not None and not popup:
             x, y, width, height = extents
             left, top = window.rect[0] + x, window.rect[1] + y
@@ -536,7 +538,7 @@ class AtspiBackend:
             seen.faces = tuple(known[2])
             seen.node, seen.role = self._raw_node(
                 seen.path, seen.ref, window, seen.flags, known, place, actions.get(id(seen), []),
-                values.get(id(seen)), text,
+                values.get(id(seen)), text, seen.menu,
             )  # fmt: skip
             if seen.role == "table" and "Table" in seen.faces and not seen.below:
                 seen.node = replace(seen.node, text=self._sheet(seen))
@@ -574,31 +576,44 @@ class AtspiBackend:
         return "\n".join(lines)[: _SHEET[2]]
 
     def _walk(
-        self, root: Ref, max_depth: int, notes: set[str], base: tuple[int, ...] = ()
+        self,
+        root: Ref,
+        max_depth: int,
+        notes: set[str],
+        base: tuple[int, ...] = (),
+        menu: bool = False,
     ) -> Iterator["_Seen"]:
         """Pre-order over what is showing. `notes` learns why the walk was cut short. Children are
         asked for in bundles, no more than the walk may still visit."""
         flags = self._bundle.states([root])[0]
         if flags is None:
             return
-        stack: list[_Seen | list[tuple[Ref, tuple[int, ...]]]] = [_Seen(root, base, flags, [])]
-        visits = 0
+        stack: list[_Seen | list[tuple[Ref, tuple[int, ...]]]] = [
+            _Seen(root, base, flags, [], menu=menu)
+        ]
+        visits, menus = 0, set[tuple[int, ...]]()
         kind = self._a.StateType
         while stack:
             seen = stack.pop()
             if isinstance(seen, list):  # The rest of a long row, not asked for yet.
-                stack.extend(reversed(self._some(seen, int(kind.SHOWING))))
+                row = self._some(seen, int(kind.SHOWING))
+                for one in row:
+                    if isinstance(one, _Seen):
+                        one.menu = one.path[:-1] in menus
+                stack.extend(reversed(row))
                 continue
             visits += 1
             if visits > _MAX_VISITS:
                 notes.add("nodes")
                 return
             yield seen
+            if seen.menu or seen.role == "menu":
+                menus.add(seen.path)
             if seen.below is None:  # Its neighbours will be asked next: all in one go.
                 near = [s for s in seen.group if s.path >= seen.path] or [seen]
                 rows = self._bundle.children([s.ref for s in near], _MAX_VISITS)
-                for one, row in zip(near, rows, strict=True):
-                    one.below = row
+                for one, inside in zip(near, rows, strict=True):
+                    one.below = inside
             below = seen.below or []
             if below and len(seen.path) >= max_depth:
                 notes.add("depth")
@@ -635,10 +650,16 @@ class AtspiBackend:
         return self._compose(memory)
 
     def _items(
-        self, root: Ref, base: tuple[int, ...], window: Window, max_depth: int, notes: set[str]
+        self,
+        root: Ref,
+        base: tuple[int, ...],
+        window: Window,
+        max_depth: int,
+        notes: set[str],
+        menu: bool = False,
     ) -> list[_Seen]:
         found = []
-        for seen in self._walk(root, max_depth, notes, base):
+        for seen in self._walk(root, max_depth, notes, base, menu):
             if seen.node is None:
                 self._read([s for s in seen.group if s.path >= seen.path] or [seen], window)
             if seen.node is not None:  # Else it vanished while being read.
@@ -818,7 +839,7 @@ class AtspiBackend:
             if any(items[at].path[: len(s.path)] == s.path for s, _ in swaps):
                 continue  # Inside another one that is read again as a whole.
             old = items[at]
-            swaps.append((old, self._items(old.ref, old.path, window, max_depth, notes)))
+            swaps.append((old, self._items(old.ref, old.path, window, max_depth, notes, old.menu)))
         for old, new in swaps:
             depth = len(old.path)
             start = next(n for n, s in enumerate(items) if s is old)
@@ -968,8 +989,9 @@ class AtspiBackend:
             self._set_number(ref, text)  # Its text alone would not count until Enter.
             return
         if action == "value":
+            around = self._parent(ref) if "\n" in text else None
             done = self._ask(ref, "EditableText", "SetTextContents", "s", text)
-            if done and not self._until(lambda: self._holds(ref, text)):
+            if done and not self._until(lambda: self._holds(ref, text, around)):
                 raise DesktopError(
                     "desktop_not_taken", "The field holds another text than the one Zoro set"
                 )
@@ -1000,8 +1022,22 @@ class AtspiBackend:
         self._bundle.one(_call(holder, "Selection", "ClearSelection"), 1.0)
         return self._ask(holder, "Selection", "SelectChild", "i", index)
 
-    def _holds(self, ref: Ref, text: str) -> bool:
-        return self._bundle.texts([ref], len(text) + 1)[0] == text
+    def _parent(self, ref: Ref) -> Ref | None:
+        asked = Properties(DBusAddress(ref.path, ref.bus, "org.a11y.atspi.Accessible"))
+        row = self._bundle.ask([asked.get("Parent")], "v")[0]
+        return Ref(*row[1]) if row is not None and row[0] == "(so)" and row[1][0] else None
+
+    def _holds(self, ref: Ref, text: str, around: Ref | None = None) -> bool:
+        """An office program makes a paragraph of each line: then they stand one after the other
+        in the box `around` them."""
+        if self._bundle.texts([ref], len(text) + 1)[0] == text:
+            return True
+        lines = text.split("\n")
+        if around is None or len(lines) < 2:
+            return False
+        inside = [c for c in self._bundle.children([around], _MAX_VISITS)[0] if c is not None]
+        now = self._bundle.texts(inside, max(map(len, lines)) + 1)
+        return any(now[n : n + len(lines)] == lines for n in range(len(now) - len(lines) + 1))
 
     def _set_number(self, ref: Ref, text: str) -> None:
         """A slider or a number field. What it shows afterwards decides."""

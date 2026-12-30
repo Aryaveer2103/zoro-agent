@@ -58,6 +58,8 @@ BASE_INSTRUCTION = (
     "Choose fail when unable to proceed; "
     "do not repeat a failed action unchanged."
 )
+_OLD_READING = "file_changed_since_read"  # D223
+_WRITES_FILES = ("workspace.", "documents.")
 _FAILURE_LIMIT_TURN = {
     "code": "failure_limit",
     "message": (
@@ -184,6 +186,8 @@ class AgentRuntime:
     async def run(self, state: AgentState) -> AgentState:
         if state.status != Status.CREATED:
             raise ValueError("A new run requires created state")
+        if self.tools.read_files is not None:
+            self.tools.read_files.new_task()
         if self.config.fewer_tools:
             self.tools = OfferedRegistry(self.tools, state.goal)
         state.transition(Status.RUNNING)
@@ -376,6 +380,14 @@ class AgentRuntime:
                 ):
                     self._fail(state, "failure_limit", "Consecutive tool failure limit reached")
                     return
+                old = await self._old_readings()
+                if old is not None:
+                    if final_turn is not None or iteration == most:  # It cannot look again.
+                        self._fail(state, old["code"], old["message"])
+                        return
+                    state.finish_attempts -= 1  # The answer was not wrong when it was read.
+                    finish_feedback = old
+                    continue
                 rejected = self._finish_problem(state, decision)
                 if rejected is not None:
                     finish_feedback = rejected
@@ -462,8 +474,10 @@ class AgentRuntime:
                 issued = [i for i in self._available_evidence_ids(state) if i != MEMORY_RECALL_ID]
                 finish = done.finish(parts[-1][1], last.data, [c.id for c in calls], issued)
                 if finish is not None and self._finish_problem(state, finish) is None:
-                    self._complete(state, finish)
-                    return
+                    finish_feedback = await self._old_readings()
+                    if finish_feedback is None:
+                        self._complete(state, finish)
+                        return
             if consecutive_failures >= self.config.max_failures:
                 final_turn = _FAILURE_LIMIT_TURN
             elif guard.declines >= MAX_DECLINES:
@@ -531,6 +545,23 @@ class AgentRuntime:
             return None
         self._doubted = True
         return {"code": "look_again", "message": why}
+
+    async def _old_readings(self) -> dict[str, str] | None:
+        """D223: a file that the model has read is another one now. It has to look again."""
+        files = self.tools.read_files
+        changed = await files.changed() if files is not None else []
+        if not changed:
+            return None
+        named = ", ".join(json.dumps(path, ensure_ascii=False) for path in changed[:5])
+        return {
+            "code": _OLD_READING,
+            "message": f"Changed or removed by another program after you read it: {named}. "
+            "Read it again, then decide.",
+        }
+
+    async def _still_current(self, reads: bool) -> None:
+        if not reads and (old := await self._old_readings()) is not None:
+            raise ToolError(old["code"], old["message"])
 
     def _finish_problem(self, state: AgentState, decision: Finish) -> dict[str, str] | None:
         """Why this finish is not accepted, as feedback for the model."""
@@ -703,6 +734,8 @@ class AgentRuntime:
             prepared = self.tools.prepare(call)
             if acts(call.name, prepared.spec.risk) and only_showing(state.goal):
                 raise ToolError("only_showing", HOW_TO_SHOW)  # D196
+            reads = prepared.spec.risk == ActionRisk.READ
+            await self._still_current(reads)  # Nobody is asked about something old.
             outcome = self.policy.evaluate(prepared.spec.risk)
             shown = prepared.approval_display
             if outcome == Outcome.ALLOW and prepared.asks:
@@ -778,8 +811,12 @@ class AgentRuntime:
                 self._fail(state, "policy_blocked", "Policy blocked the requested action")
                 return False
             record.status = "running"
+            await self._still_current(reads)  # The person may have thought for a while.
             result = await prepared.execute()
             record.status = "succeeded"
+            files = self.tools.read_files
+            if not reads and files is not None and call.name.startswith(_WRITES_FILES):
+                await files.own_change()
             picture = getattr(result, "picture", None)
             self._picture = picture if isinstance(picture, Picture) else None
             state.observations.append(

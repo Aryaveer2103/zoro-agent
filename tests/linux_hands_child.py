@@ -24,6 +24,22 @@ from zoro.tools.registry import ToolRegistry  # noqa: E402
 assert os.environ.get("ZORO_TEST_PRIVATE_DESKTOP") == "1"
 folder = Path(sys.argv[1])
 only = sys.argv[2:]
+# A program with a menu bar, as GTK 3 lists it: the entries lie under their menu, not in a window.
+MENUS = """
+if kind == "menus":
+    turned = []
+    def menu(holder, name, *entries):
+        head, inner = Gtk.MenuItem(label=name), Gtk.Menu()
+        head.set_submenu(inner); holder.append(head)
+        for entry in entries:
+            item = Gtk.MenuItem(label=entry); inner.append(item)
+            item.connect("activate", lambda _, e=entry: (turned.append(e), save(turned=turned)))
+        return inner
+    bar = Gtk.MenuBar(); box.pack_start(bar, False, False, 0)
+    menu(menu(bar, "Image", "Duplicate"), "Transform", "Turn left", "Turn right")
+"""
+APPS = APPS.replace('"letter": "My letter"', '"letter": "My letter", "menus": "Picture"')
+APPS = APPS.replace("save(); window.show_all()", MENUS + "save(); window.show_all()")
 (folder / "app.py").write_text(APPS)
 desk = bench.Desk()
 report: dict = {}
@@ -61,6 +77,23 @@ async def context(h):
     await h.call("observe")
     menu = await h.call("mouse", element_id=h.id("May report"), action="right_click")
     return menu, await h.call("invoke", element_id=h.id("Archive"))
+
+
+async def menus(h):
+    """The menu closes before each approved press, as it does when the person says yes elsewhere."""
+    await h.call("observe")
+    rows = [await h.call("invoke", element_id=h.id("Image"))]
+    for name in ("Transform", "Turn right"):
+        call = ToolCall(name="desktop.invoke", arguments={"element_id": h.id(name)})
+        prepared = h.registry.prepare(call)
+        mouse = wayland.Mouse((0, 0, 1280, 800), lambda: None)
+        await asyncio.to_thread(wayland.click, mouse, 900, 600, lambda: True)
+        mouse.close()
+        await asyncio.sleep(0.4)
+        rows.append((await prepared.execute()).model_dump(mode="json"))
+        for element in (rows[-1].get("now") or {}).get("changed", []):
+            h.shot[element["id"]] = element
+    return rows
 
 
 async def double(h):
@@ -236,6 +269,7 @@ async def locked():
 
 ALL = {
     "context": ("files", context),
+    "menus": ("menus", menus),
     "double": ("library", double),
     "drag": ("board", drag),
     "slider": ("display", slider),

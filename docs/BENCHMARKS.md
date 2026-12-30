@@ -56,6 +56,8 @@ done, but the letter stays whole.
 - Files: in one task the file changes after it was read once. In two of nine runs Sonnet did not look again and gave the old value.
   What Zoro sends for this task is byte for byte the same in both versions, so this is the model's own variation. It is a real
   mistake all the same.
+- Alpha.7 checks this in code: a changed file has to be read again before an answer or an action. The six file tasks, four times:
+  5, 5, 5, 5 and **0 false done**. The missed one is a Windows line end that arrives as an ordinary one, as in every version.
 
 ### Several readers at once
 

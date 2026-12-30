@@ -1,6 +1,9 @@
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from zoro.tools.base import PreparedCall, ToolCall, ToolError, ToolSpec
+
+if TYPE_CHECKING:
+    from zoro.tools.workspace.freshness import ReadFiles
 
 
 class RegisteredTool(Protocol):
@@ -15,6 +18,7 @@ class RegisteredTool(Protocol):
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, RegisteredTool] = {}
+        self.read_files: ReadFiles | None = None  # D223: set when tools can read files.
 
     def register(self, tool: RegisteredTool) -> None:
         if tool.name in self._tools:

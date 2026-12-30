@@ -24,6 +24,7 @@ def node(rid, role, name, rect, *, depth=1, actions=(), states=(), **flags):
         depth=depth,
         actions=tuple(actions),
         states=tuple(states),
+        popup=flags.pop("popup", False),
     )
 
 

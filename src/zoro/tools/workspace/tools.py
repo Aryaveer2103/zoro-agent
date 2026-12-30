@@ -42,6 +42,7 @@ from zoro.tools.workspace.contracts import (
     WorkspaceReadArgs,
     WorkspaceReadResult,
 )
+from zoro.tools.workspace.freshness import ReadFiles
 from zoro.tools.workspace.write_capability import WorkspaceWriteCapability
 
 
@@ -141,8 +142,8 @@ class _Continue:
 
     KEEP = 32
 
-    def __init__(self, capability: WorkspaceCapability) -> None:
-        self.capability = capability
+    def __init__(self, capability: WorkspaceCapability, files: ReadFiles) -> None:
+        self.capability, self.files = capability, files
         self.shown: dict[str, str] = {}
 
     async def read(self, args: WorkspaceReadArgs, call_id: str) -> WorkspaceReadResult:
@@ -153,7 +154,19 @@ class _Continue:
         self.shown[args.path] = result.version
         while len(self.shown) > self.KEEP:
             del self.shown[next(iter(self.shown))]
+
+        async def now() -> str:
+            whole = WorkspaceReadArgs(path=args.path)
+            return (await self.capability.read(whole, call_id)).version
+
+        self.files.shown(args.path, result.version, now)
         return result
+
+
+def files_read_by(registry: ToolRegistry) -> ReadFiles:
+    if registry.read_files is None:
+        registry.read_files = ReadFiles()
+    return registry.read_files
 
 
 def register_workspace_tools(registry: ToolRegistry, capability: WorkspaceCapability) -> None:
@@ -164,7 +177,7 @@ def register_workspace_tools(registry: ToolRegistry, capability: WorkspaceCapabi
             "Only a read's version is valid for expected_version.",
             WorkspaceReadArgs,
             WorkspaceReadResult,
-            _Continue(capability).read,
+            _Continue(capability, files_read_by(registry)).read,
         )
     )
     registry.register(
