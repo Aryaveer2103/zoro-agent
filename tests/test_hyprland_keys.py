@@ -49,8 +49,9 @@ def test_free_keys_are_set_and_only_run_a_fixed_word():
     keys = HyprlandKeys(desk, WANTED)
     assert keys.claim() == {"voice": "Ctrl+Alt+V", "toggle": "Ctrl+Alt+Z"}
     for row, word in zip(desk.rows, ("voice", "toggle"), strict=True):
-        assert row["command"].startswith(shlex.quote(sys.executable))
-        assert row["command"].endswith(f".py {word}")
+        program, *flags, file, said = shlex.split(row["command"])
+        assert (program, flags, said) == (sys.executable, ["-I", "-S"], word)
+        assert Path(file).name == "unix_instance.py"
 
 
 @pytest.mark.parametrize("key", [{"key": "V"}, {"key": "", "keycode": 55}])
