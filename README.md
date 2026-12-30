@@ -9,7 +9,6 @@
 <p align="center">
 <a href="https://github.com/Aryaveer2103/zoro-agent/releases"><img src="https://img.shields.io/github/v/release/Aryaveer2103/zoro-agent?include_prereleases&label=release&color=ffd400&labelColor=0b0c0e" alt="Latest release"></a>
 <a href="https://github.com/Aryaveer2103/zoro-agent/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Aryaveer2103/zoro-agent/ci.yml?branch=main&label=tests&labelColor=0b0c0e" alt="Tests"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-f3f4f6?labelColor=0b0c0e" alt="Licence: GPL 3.0 or later"></a>
 </p>
 
 <p align="center">
@@ -64,7 +63,7 @@ answers, no tokens.
 
 ## Models
 
-| | |
+| Kind | Works with |
 | --- | --- |
 | Subscriptions | ChatGPT, and Claude through [your own Claude Code](docs/ENGINES.md) |
 | API keys | OpenAI, Anthropic, Google, xAI, Groq, OpenRouter |
@@ -80,7 +79,7 @@ answers, no tokens.
 
 ## Measured
 
-| | |
+| Test | Result |
 | --- | --- |
 | Real tasks in apps, files and websites | **16 of 16** right with Claude Sonnet 5.6; 9 of 16 in the version before |
 | Tasks its builder had never seen | **6 of 8**, twice, and it said so when it was not done |
