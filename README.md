@@ -1,101 +1,88 @@
-<h1 align="center">
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="docs/media/zoro-dark.svg">
-<img src="docs/media/zoro-light.svg" height="84" alt="Zoro">
-</picture>
-</h1>
-<h3 align="center">The open-source AI that runs your computer.</h3>
-<p align="center">Say what you want. Zoro works in your files, browser and apps, with the model or subscription you already have.</p>
-<p align="center">
-<a href="https://github.com/Aryaveer2103/zoro-agent/releases"><img src="https://img.shields.io/github/v/release/Aryaveer2103/zoro-agent?include_prereleases&label=release&color=ffd400&labelColor=0b0c0e" alt="Latest release"></a>
-<a href="https://github.com/Aryaveer2103/zoro-agent/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Aryaveer2103/zoro-agent/ci.yml?branch=main&label=tests&labelColor=0b0c0e" alt="Tests"></a>
-</p>
+<p align="center"><img src="docs/media/pointer.webp" width="220" alt="The Zoro pointer: a red mouse pointer with two eyes. It looks around and blinks."></p>
+<h1 align="center">The open-source AI that runs your computer.</h1>
+<p align="center">Say “Mia's birthday is on Saturday. Book a place and make the invitation.” Zoro does it in your browser and your apps.</p>
 
 <p align="center">
-<a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.6/zoro-film-1080p60.mp4"><img src="docs/media/film.webp" width="960" alt="Zoro shows its plan, files fly into three folders, one press on Undo brings them all back. Click for the whole film with sound."></a>
-<br><sub><a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.6/zoro-film-1080p60.mp4">Watch the film</a>, 48 seconds with sound (MP4, 60 MB)</sub>
+<a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.7/zoro-white-1080p.mp4">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/media/film-black.webp">
+<img src="docs/media/film-white.webp" width="960" alt="The film: a red pointer wakes up, books a table on a website, turns a photo, puts it on an invitation, does three jobs at once and sits down in the Z of Zoro">
+</picture>
+</a>
+<br><sub>The whole film, 50 seconds with sound: <a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.7/zoro-white-1080p.mp4">white</a> or <a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.7/zoro-black-1080p.mp4">black</a></sub>
 </p>
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Aryaveer2103/zoro-agent/main/install.sh | bash
 ```
 
-**Linux, alpha.** 64-bit Intel or AMD. No root needed. [Read the script](install.sh) or see [what it installs](#install).
+<p align="center"><b>Linux, alpha.</b> 64-bit Intel or AMD. No root needed. <a href="install.sh">Read the script</a> or see <a href="#install">what it installs</a>.</p>
 
-## What it does
+## What you can say
 
-### Files
+<table>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/birthday-black.webp"><img src="docs/media/birthday-white.webp" width="100%" alt="The finished invitation with photo, place and time"></picture>
+<b>Plan a birthday</b><br>“Mia's birthday is on Saturday. Book a place and make the invitation.”
+</td>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/compare-black.webp"><img src="docs/media/compare-white.webp" width="100%" alt="The pointer looks at three websites: full, closed, free"></picture>
+<b>Compare web pages</b><br>“Which of these three places is free on Saturday?”
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/form-black.webp"><img src="docs/media/form-white.webp" width="100%" alt="The pointer fills in a booking form, one card asks, the table is booked"></picture>
+<b>Fill in a form</b><br>“Book a table for twelve at 3 pm.”
+</td>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/slide-black.webp"><img src="docs/media/slide-white.webp" width="100%" alt="The pointer writes on a slide in LibreOffice Impress"></picture>
+<b>Change a slide or a letter</b><br>“Write the title, the place and the time on this slide.”
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/photo-black.webp"><img src="docs/media/photo-white.webp" width="100%" alt="The pointer becomes a lens, looks at a photo and turns it upright"></picture>
+<b>Turn a photo</b><br>“This photo lies on its side. Turn it and save it.”
+</td>
+<td width="50%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/behind-black.webp"><img src="docs/media/behind-white.webp" width="100%" alt="A person writes a letter in front while the pointer works in the window behind"></picture>
+<b>Write behind your window</b><br>“Put the time on the invitation while I finish my letter.”
+</td>
+</tr>
+</table>
 
-Sort, rename, search, write and summarise in a folder you choose. PDF, Word and Excel included. One click takes all of it back.
+<sub>The windows are recordings of Zoro at work, faster than it was. The websites and names are made up for the demo.</sub>
 
-<img src="docs/media/files.webp" width="100%" alt="A recording at its real speed: Zoro asks, the person agrees, twelve files are sorted into three folders and then taken back">
+## Why it is fast
 
-### Browser
+| | | Measured |
+| --- | --- | --- |
+| **0.17 s** | for a click that is checked before and after | Median of 20 presses in a window with about 1,500 controls, until the effect was read back. 0.97 s two versions ago |
+| **0.5 s** | for a job it has learned, instead of 6.1 s | Sorting twelve files, from Send to done, without the time for your OK |
+| **0 tokens** | the second time | The learned job runs without a model. The first time took 7,400 tokens |
 
-Zoro reads pages, compares offers and fills in forms in a browser of its own. Watch it, or take over at any time.
-
-<img src="docs/media/browser.webp" width="100%" alt="Zoro's browser on a practice page: it types a name, chooses the 10:40 boat, enters two seats and holds them">
-
-### Apps
-
-Zoro uses the programs you allow, such as LibreOffice, GIMP or Obsidian, also behind your window while you go on typing.
-
-<img src="docs/media/apps.webp" width="100%" alt="A picture in GIMP before and after the task: turn harbour.png upright and save it">
-
-## How it works
-
-1. **Say it.** Type, hold a key and speak, or say "Hello Zoro".
-2. **See it.** Zoro shows the exact change on one card. Unless you allow more for a task, nothing
-   changes before you agree.
-3. **Take it back.** Every task ends with a receipt. One click undoes all file changes.
+One laptop. [How it was measured, and every result](docs/BENCHMARKS.md), also the bad ones.
 
 ## Why Zoro
 
-**It works in the background.** Your window, your pointer and your keyboard stay yours while Zoro works in another app.
-On Hyprland.
-
-**It has an undo.** Zoro keeps the state before each file change and refuses to undo over your own later work.
-
-**It learns.** After a task has worked, its steps can become a shortcut. The next time it runs without a model: no waiting for
-answers, no tokens.
-
-**It uses your model.** No Zoro account, no Zoro subscription, nothing to pay here.
+- **It listens on your computer.** Hold a key, or say “Hello Zoro”. Speech is recognised here, and listening uses no tokens.
+- **It sees.** When a program does not say what is on it, Zoro looks at a picture of that one window.
+- **It works behind you.** Your window, pointer and keyboard stay yours while it works in another app. On Hyprland.
+- **It learns.** After a job has worked, its steps can become a shortcut that needs no model.
+- **It uses your own model.** No Zoro account, no Zoro subscription, nothing to pay here.
 
 ## Models
 
 | Kind | Works with |
 | --- | --- |
-| Subscriptions | ChatGPT, and Claude through [your own Claude Code](docs/ENGINES.md) |
+| Subscriptions | ChatGPT. Claude, Grok and Google through [your own Claude Code, Grok Build or Antigravity](docs/ENGINES.md); the last two are new and not yet tested with a real account |
 | API keys | OpenAI, Anthropic, Google, xAI, Groq, OpenRouter |
 | On your computer | Ollama, LM Studio |
 
-## Privacy and control
-
-- Speech is recognised on your computer. Listening uses no tokens, and Zoro answers with a voice.
-- Zoro sees only the folder and the apps you allow. Password managers and the lock screen stay closed to it.
-- It never types passwords, codes or card numbers, and it refuses buttons that say they pay or order.
-- Your model's provider receives what a task needs: text, and pictures of a window when Zoro has to look.
-- A voice can start a task. It can never approve one.
-
-## Measured
-
-| Test | Result |
-| --- | --- |
-| Real tasks in apps, files and websites | **16 of 16** right with Claude Sonnet 5.6; 9 of 16 in the version before |
-| Tasks its builder had never seen | **6 of 8**, twice, and it said so when it was not done |
-| Pressing a button in a very large window | **0.17 s**, checked; 0.97 s before |
-| The same sorting job as a learned shortcut | **0.5 s and 0 tokens**; 6.1 s and 7,400 tokens with the model |
-
-One laptop, one model. Other models do less well. All runs, with every missed goal and wrong answer:
-[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
-
-## Limits
-
-- The model decides how good the work is. An answer can be wrong, so check what matters.
-- Undo covers files. A form that was sent stays sent.
-- Apps work on Hyprland and Sway, not yet on GNOME or KDE. There is no macOS version.
-- Windows is experimental and has not been tried on a real PC.
-- Some apps show Zoro little or nothing. The [full list of limits](docs/USER_GUIDE.md#known-limits) names them.
+With Claude Sonnet 5.6, 16 of 16 test tasks in apps, files and websites were right, and 6 of 8 that its builder had never seen.
+Other models do less well.
 
 ## Install
 
@@ -110,14 +97,29 @@ zoro update
 zoro uninstall    # keeps your data unless you add --delete-data
 ```
 
-## More
+## Control and privacy
 
-[User guide](docs/USER_GUIDE.md) · [Compared with other projects](docs/COMPARISON.md) · [Write a plugin](docs/PLUGINS.md) ·
-[Developer guide](docs/DEVELOPER.md) · [Changes](CHANGELOG.md) · [Security](SECURITY.md) · [Licences of parts](docs/LICENSES.md)
+- **It asks first.** One card shows the exact change. Unless you allow more for a task, nothing changes before you agree.
+- **It has an undo.** One click takes back every file change of a task.
+- It sees only the folder and the apps you allow. Password managers and the lock screen stay closed to it.
+- It never types passwords, codes or card numbers, and refuses buttons that say they pay or order.
+- Your model's provider receives what a task needs: text, and a picture of a window when Zoro has to look.
+- A voice can start a task. It can never approve one.
+
+## Limits
+
+- The model decides how good the work is. An answer can be wrong, so check what matters.
+- A form that was sent stays sent. Undo covers files.
+- Working in apps needs Hyprland or Sway, not yet GNOME or KDE. There is no macOS version.
+- Windows is experimental and has not been tried on a real PC.
+- Some apps show Zoro little or nothing. The [full list](docs/USER_GUIDE.md#known-limits) names them.
 
 ## Contribute
 
 Reports from GNOME, KDE and Windows help most right now. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
+[User guide](docs/USER_GUIDE.md) · [Compared with other projects](docs/COMPARISON.md) · [Write a plugin](docs/PLUGINS.md) ·
+[Developer guide](docs/DEVELOPER.md) · [Changes](CHANGELOG.md) · [Security](SECURITY.md) · [Licences of parts](docs/LICENSES.md)
 
 Zoro is free software under the [GPL, version 3 or later](LICENSE). It is not connected to any other product, company or
 character with a similar name.
