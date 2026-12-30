@@ -351,6 +351,7 @@ class DesktopController:
     ):
         self.allow = allow
         self.hand: Hand | None = None  # D231: the window the person gave to this task.
+        self.away = False  # The person is not there: what needs no question should not wait.
         self._real_backend = backend_factory is _default_backend
         self._worker = UiaWorker(backend_factory, queue_size=queue_size)
         self._highlighter = highlighter
@@ -640,15 +641,15 @@ class DesktopController:
         title = clean(window.title, TITLE_CHARS)
         return Hand(self._window_id(window), window.pid, window.process, title)
 
-    def hand_over(self, hand: Hand) -> None:
+    def hand_over(self, hand: Hand, *, away: bool = False) -> None:
         """Only the person's click leads here; `take_back` ends it with the task."""
         self.window_binding(hand.window_id)  # It must be one that `front` found.
         self.allow.lend(hand.process)
-        self.hand = hand
+        self.hand, self.away = hand, away
 
     def take_back(self) -> None:
         self.allow.lend("")
-        self.hand = None
+        self.hand, self.away = None, False
 
     def window_binding(self, window_id: str) -> WindowBinding:
         binding = self._windows.get(window_id)

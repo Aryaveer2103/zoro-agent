@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from zoro import platform
-from zoro.shell.events import clean
+from zoro.shell.events import clean, plain
 from zoro.shell.palette import SCHEMES, own, scheme
 from zoro.task.permission import Mode
 
@@ -253,7 +253,7 @@ class PetPanel:
             if self._refused:
                 return self._after, clean(self._refused)[:200]
             result = core._result or {}
-            text = clean(str(result.get("text") or result.get("line") or ""))
+            text = plain(str(result.get("text") or result.get("line") or ""))
             text = text.removeprefix("failed: ")
             return self._after, text[:160] + ("…" if len(text) > 160 else "")
         return "idle", ""

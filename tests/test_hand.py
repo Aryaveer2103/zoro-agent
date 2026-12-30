@@ -132,6 +132,44 @@ async def test_the_tools_say_themselves_what_they_touch():
         assert touches("Name", "desktop.set_text", text="Anna") == (900, False)
 
 
+@pytest.mark.parametrize(
+    ("mode", "ran", "asks"), [("away", 2, False), ("asking", 4, True), ("elsewhere", 4, True)]
+)
+async def test_while_away_the_steps_before_send_are_done_and_send_waits(mode, ran, asks):
+    """One package with "Send" in it must not make the whole work wait for the person."""
+    fake = FakeDesktop()
+    fake.trees[10] = [replace(n, name="Send") if n.name == "Buy now" else n for n in demo_nodes()]
+    async with desktop(fake) as (controller, registry, _):
+        hand = await controller.front()
+        controller.hand_over(
+            replace(hand, pid=901) if mode == "elsewhere" else hand, away=mode != "asking"
+        )
+        seen = await observe(registry, window_id=hand.window_id)
+        name, add, send = (element(seen, n)["id"] for n in ("Name", "Add one", "Send"))
+        steps = [
+            {"action": "set_text", "element_id": name, "text": "Anna"},
+            {"action": "invoke", "element_id": add},
+            {"action": "invoke", "element_id": send},
+            {"action": "invoke", "element_id": add},
+        ]
+        call = ToolCall(name="desktop.steps", arguments={"steps": steps})
+        ready = registry.prepare(call)
+        assert ready.approval_display.touches == (900, asks)
+        assert dict(ready.approval_display.fields)["Steps"] == str(ran)
+        assert ("Send" in str(ready.approval_display.details)) is asks
+        if mode == "away":
+            done = (await ready.execute()).model_dump()
+            assert (done["done"], done["ran"], done["of"]) == (False, 2, 4)
+            assert "Step 3" in done["stopped"] and "waits for the person" in done["stopped"]
+            alone = {"steps": [steps[2]]}
+            again = await observe(registry, window_id=hand.window_id)
+            alone["steps"][0]["element_id"] = element(again, "Send")["id"]
+            last = registry.prepare(ToolCall(name="desktop.steps", arguments=alone))
+            assert last.approval_display.touches == (900, True)  # This one asks.
+            controller.take_back()
+            assert controller.away is False
+
+
 async def test_a_click_lends_one_app_and_the_end_takes_it_back():
     async with desktop(allow={"apps": []}) as (controller, registry, _):
         hand = await controller.front()

@@ -15,7 +15,16 @@ anything. The rule reads names, so it can miss a button whose harmless word does
 
 Heard words start by themselves after three seconds only when the recognition was sure, only in the asking mode, and typing stops the countdown.
 On Sway the companion keeps the keyboard while its bubble is open, since Sway gives it back to the app below at each change of size and the words
-went into the person's document. Tests: the real shell, companion, mouse and app with a made-up model, on Sway and Hyprland (`tests/test_pet_linux.py`).
+went into the person's document.
+
+Several steps can come as one list. While the person is away, the steps before the first final one are planned and done; the list stops there, and the
+model is told to ask for that step alone. Before, one "Send" at the end made the whole list wait. The card then shows only the step that really needs the person.
+
+A place during a drag can be measured in the small window or in the one that has just grown, and on a busy computer nobody says which. `tracked` decides
+from what is possible on this screen and from the last place. The jump into the corner was seen in recordings on a busy computer and not since; the desktop test with a
+paused companion passes with the old code too, so the calculation tests are what guards it.
+
+Tests: the real shell, companion, mouse and app with a made-up model, on Sway and Hyprland (`tests/test_pet_linux.py`).
 
 ## 2026-12-30: D230 A window that invites, and looks as each person likes
 

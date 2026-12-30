@@ -60,7 +60,8 @@ def test_details_are_json_escaped_and_ui_uses_scrollable_text():
     assert "\\u202e" in view.details[0] and "\\u0000" in view.details[0]
     folder = Path("src/zoro/shell/ui")
     js = (folder / "app.js").read_text(encoding="utf-8")
-    assert 'details.textContent = (card.details || []).join("\\n")' in js
+    # Only as text. Hidden characters stay visible: see test_shell_ui_browser.py.
+    assert "details.appendChild(textOf(readable(line)" in js and "innerHTML" not in js
     assert "overflow: auto" in (folder / "app.css").read_text(encoding="utf-8")
     assert 'id="card-details"' in (folder / "index.html").read_text(encoding="utf-8")
 

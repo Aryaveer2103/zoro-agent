@@ -39,6 +39,35 @@ def mixed(colour: str, other: float, share: float) -> tuple[float, float, float]
     return r, g, b
 
 
+type Spot = tuple[float, float]
+
+
+def tracked(told: Spot, corner: Spot, last: Spot, room: Spot, before: bool | None) -> bool:
+    """Whether a place during a drag was still measured in the small window that began at `corner`.
+
+    While the window grows, some compositors go on measuring in the small one, others change at
+    once, and on a busy computer nobody says when. A mouse is on the screen and does not leap."""
+    old = told[0] + corner[0], told[1] + corner[1]
+    here, there = (
+        all(-8 <= value <= most + 8 for value, most in zip(spot, room, strict=True))
+        for spot in (old, told)
+    )
+    if here != there:
+        return here
+    if before is None or math.hypot(*corner) > 300:
+        return math.dist(old, last) <= math.dist(told, last)
+    return before
+
+
+def looking(x: float, y: float) -> tuple[float, ...]:
+    """Where the eyes go for a mouse at that place. They stay in the face, however far it is."""
+    middle = SIZE / 2
+    return tuple(
+        max(-most, min((place - middle) / middle * most, most))
+        for place, most in ((x, 3.5), (y, 3.0))
+    )
+
+
 def pose(state: str, t: float, level: float) -> tuple[float, float, float, float, float, float]:
     """Lift, tilt (degrees), width, height, and where the eyes look."""
     if state == "listening":
@@ -164,11 +193,14 @@ class Pet:
         self.at = self.corner = (28, 28)
         self.from_old: bool | None = None  # How this desktop measures while a window grows.
         self.held: tuple[float, float] | None = None  # Where in the character the mouse holds it.
+        # The last place of the mouse: as it was told, and on the screen.
+        self.mouse: tuple[Spot, Spot] | None = None
+        self.room: tuple[int, int] | None = None  # The screen without its bars, once measured.
         self.seen_final = 0
         self.count_until = 0.0
         self.count_for = ""
         self.blink = False
-        self.eyes = (0.0, 0.0)
+        self.eyes: tuple[float, ...] = (0.0, 0.0)
         self.began = time.monotonic()
         self.ticking = 0
         self.window = Gtk.ApplicationWindow(application=app, title="Zoro companion")
@@ -257,6 +289,24 @@ class Pet:
         self.whole.set_margin_top(top if dragged and below else 0)
         self.whole.set_margin_bottom(self.at[1] if dragged and not below else 0)
 
+    def _origin(self) -> tuple[float, float]:
+        """Where the window begins on the screen."""
+        (wide, high), (right, bottom) = self.room or self._screen(), self.corner
+        if self.window.get_width() >= min(wide, 2 * WIDTH):
+            return 0, 0  # It still covers the screen.
+        top = high - self.at[1] - SIZE
+        if bottom >= 0:
+            top = high - bottom - self.window.get_height()
+        return wide - right - self.window.get_width(), top
+
+    def _really(self, x: float, y: float) -> tuple[float, float]:
+        """A press without a move after the window changed its size still comes with the place as
+        it was measured in the old window. Then the place on the screen counts."""
+        if self.mouse is None or math.dist(self.mouse[0], (x, y)) > 0.5:
+            return x, y
+        (left, top), at = self._origin(), self.mouse[1]
+        return at[0] - left, at[1] - top
+
     def _keyboard(self, on: bool) -> None:
         """The click that opens the bubble also brings the keyboard; closing gives it back.
 
@@ -338,21 +388,27 @@ class Pet:
         # On the window, not on the character: the character moves, the window stands still.
         drag = Gtk.GestureDrag()
         start: list[float] = [0, 0]
-        far: list[float] = [0, 0]  # How far it went before the window had grown.
-        last: list[float] = []  # Where on the screen the mouse was.
-        tops, mine = [0], [False]  # Whether the press was on the character.
+        last: list[float] = [0, 0]  # Where on the screen the mouse was.
+        mine = [False]  # Whether the press was on the character.
         small, was = [0, 0], [0, 0]  # The small window: its size and its distance to the corner.
+        low = [0]  # How far above the lower edge the character stood.
+        off: list[float] = [0, 0]  # How far the told place of the press was from the real one.
 
-        def begin(_: Any, x: float, y: float) -> None:
+        def begin(_: Any, told_x: float, told_y: float) -> None:
+            x, y = self._really(told_x, told_y)
+            off[:] = [told_x - x, told_y - y]
             mine[0] = self.window.pick(x, y, Gtk.PickFlags.DEFAULT) is self.area
             if not mine[0]:
                 drag.set_state(Gtk.EventSequenceState.DENIED)
                 return
-            start[:] = [x, y]
-            was[:] = self.corner
-            tops[0] = self._screen()[1] - self.at[1] - SIZE
+            start[:], was[:], low[0] = [x, y], self.corner, self.at[1]
+            small[:] = [self.window.get_width(), self.window.get_height()]
+            left, top = self._origin()
+            last[:] = [left + x, top + y]
 
         def update(_: Any, dx: float, dy: float) -> None:
+            if dx or dy:
+                dx, dy = dx + off[0], dy + off[1]
             if not mine[0] or (self.held is None and math.hypot(dx, dy) <= 8):
                 return
             if self.layer is None:
@@ -363,25 +419,18 @@ class Pet:
             if self.held is None:
                 found, spot = window.compute_point(self.area, _point(*start))
                 self.held = (spot.x, spot.y) if found else (SIZE / 2, SIZE / 2)
-                small[:] = [window.get_width(), window.get_height()]
                 self._place()  # From here on the window covers the screen.
-                last.clear()
-                far[:] = [dx, dy]
-            wide, high = window.get_width(), window.get_height()
-            if wide < min(self._screen()[0], 2 * WIDTH):
-                far[:] = [dx, dy]
-                return  # Not yet: this place is still measured in the small window.
-            # Some compositors go on measuring from the corner of the small window, others from
-            # the big one. The mouse did not jump, so the nearer place is the true one.
-            x, y = start[0] + dx, start[1] + dy
-            upper = high - was[1] - small[1] if was[1] >= 0 else tops[0]
-            corner = (wide - was[0] - small[0], upper)
-            if not last:
-                last[:] = [corner[0] + start[0] + far[0], corner[1] + start[1] + far[1]]
-            old, new = (x + corner[0], y + corner[1]), (x, y)
-            if self.from_old is None or math.hypot(*corner) > 300:
-                self.from_old = math.dist(old, last) <= math.dist(new, last)
-            last[:] = old if self.from_old else new
+            grown = window.get_width() >= min(self._screen()[0], 2 * WIDTH)
+            if grown:
+                self.room = window.get_width(), window.get_height()
+            wide, high = self.room or self._screen()
+            upper = high - was[1] - small[1] if was[1] >= 0 else high - low[0] - SIZE
+            corner, told = (wide - was[0] - small[0], upper), (start[0] + dx, start[1] + dy)
+            self.from_old = tracked(told, corner, (last[0], last[1]), (wide, high), self.from_old)
+            aside = corner if self.from_old else (0, 0)
+            last[:] = [told[0] + aside[0], told[1] + aside[1]]
+            if not grown:
+                return
             self.at = (
                 round(wide - (last[0] - self.held[0]) - SIZE),
                 round(high - (last[1] - self.held[1]) - SIZE),
@@ -391,9 +440,12 @@ class Pet:
         def end(_: Any, dx: float, dy: float) -> None:
             if not mine[0]:
                 return  # A denied press ends here too; it belongs to a button of the bubble.
+            if dx or dy:
+                dx, dy = dx + off[0], dy + off[1]
             if self.held is not None:
                 self.held = None
                 self._place()
+                self.mouse = (start[0] + dx, start[1] + dy), (last[0], last[1])
                 say("moved", right=self.at[0], bottom=self.at[1])
             elif math.hypot(dx, dy) <= 8:
                 self.clicked()
@@ -402,6 +454,19 @@ class Pet:
         drag.connect("drag-update", update)
         drag.connect("drag-end", end)
         self.window.add_controller(drag)
+
+        def seen(_: Any, x: float, y: float) -> None:
+            if self.held is not None or (self.mouse and math.dist(self.mouse[0], (x, y)) <= 0.5):
+                return  # The same place told again, while the window changes: not a move.
+            left, top = self._origin()
+            if x > self.window.get_width() or y > self.window.get_height():
+                left = top = 0  # Told late, from when the window covered the screen.
+            self.mouse = (x, y), (left + x, top + y)
+
+        over = Gtk.EventControllerMotion(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        over.connect("enter", seen)
+        over.connect("motion", seen)
+        self.window.add_controller(over)
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._followed)
         motion.connect("leave", lambda *_: self._followed(None, SIZE / 2, SIZE / 2))
@@ -411,7 +476,7 @@ class Pet:
         self.area.add_controller(keys)
 
     def _followed(self, _: Any, x: float, y: float) -> None:
-        self.eyes = ((x - SIZE / 2) / SIZE * 7, (y - SIZE / 2) / SIZE * 6)
+        self.eyes = looking(x, y)
         self.area.queue_draw()
 
     # What the person does.

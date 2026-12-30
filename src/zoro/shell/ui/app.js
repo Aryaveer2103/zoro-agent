@@ -101,6 +101,42 @@
     return node;
   }
 
+  // Values on a card come as JSON text, so that no character can hide. Where every character is a
+  // plain visible one there is nothing to hide, and the value stands there as it is: people must be
+  // able to read what they agree to. Anything else keeps its escapes, also a word that mixes
+  // alphabets, because then two different letters can look the same.
+  var PLAIN = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]+$/u;
+  var ALPHABETS = [/\p{Script=Latin}/u, /\p{Script=Cyrillic}/u, /\p{Script=Greek}/u];
+  function readable(value) {
+    var text;
+    if (typeof value !== "string" || value[0] !== '"') { return value; }
+    try { text = JSON.parse(value); } catch (e) { return value; }
+    if (typeof text !== "string" || !PLAIN.test(text) || text !== text.trim() || / {2}/.test(text)) { return value; }
+    var mixed = text.split(/[^\p{L}\p{M}\p{N}]+/u).some(function (word) {
+      return ALPHABETS.filter(function (one) { return one.test(word); }).length > 1;
+    });
+    return mixed ? value : text;
+  }
+
+  // "… " begins the rest of a line that was cut only because it was long (tools/base.py, _PART).
+  var PART = 160;
+  function wholeLines(lines) {
+    var out = [];
+    var full = false;
+    lines.forEach(function (line) {
+      var text = null;
+      try { text = JSON.parse(line); } catch (e) { text = null; }
+      var goesOn = full && typeof text === "string" && text.slice(0, 2) === "… ";
+      if (goesOn) {
+        out[out.length - 1] = JSON.stringify(JSON.parse(out[out.length - 1]) + text.slice(2));
+      } else {
+        out.push(line);
+      }
+      full = typeof text === "string" && Array.from(text).length === PART + (goesOn ? 2 : 0);
+    });
+    return out;
+  }
+
 
   // ---------------------------------------------------------------- Pull and render
 
@@ -1611,7 +1647,7 @@
       // sight: "Arguments" may be folded only because each value has a line of its own.
       var row = function (box, value) {
         box.appendChild(textOf(fact[0], h("dt")));
-        box.appendChild(textOf(value, h("dd")));
+        box.appendChild(textOf(readable(value), h("dd")));
       };
       var element = fact[0] === "Target" && / \(element [\w:.-]+\)$/.exec(fact[1]);
       if (["Tool", "Risk", "Arguments", "Plan", "Limits"].indexOf(fact[0]) >= 0) {
@@ -1626,7 +1662,11 @@
     technical.hidden = !facts.childElementCount;
     action.hidden = !action.childElementCount;
     var details = el("card-details");
-    details.textContent = (card.details || []).join("\n");
+    clear(details);
+    details.classList.toggle("told", card.tool === "desktop.steps");
+    wholeLines(card.details || []).forEach(function (line) {
+      details.appendChild(textOf(readable(line), h("span", { class: "row" })));
+    });
     details.hidden = !(card.details && card.details.length);
     showPicture(card.picture);
     showGate(card.gate);
@@ -1668,8 +1708,11 @@
     box.dataset.state = gate.state || "checking";
     el("card-gate-line").textContent = gate.line || "";
     var reason = el("card-gate-reason");
-    reason.textContent = gate.reason ? "The check said: " + gate.reason : "";
-    reason.hidden = !gate.reason;
+    // Why it could not run is the same each time and nothing about this step: only on request.
+    var idle = gate.state === "unavailable";
+    box.title = idle && gate.reason ? "Why: " + readable(gate.reason) : "";
+    reason.textContent = gate.reason && !idle ? "The check said: " + readable(gate.reason) : "";
+    reason.hidden = !gate.reason || idle;
   }
 
   // Input within the arming delay is ignored here and again in Python.

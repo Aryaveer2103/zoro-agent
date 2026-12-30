@@ -357,11 +357,12 @@ class ShellCore:
         self._take_window_back()  # A task without a click never inherits one.
         if hand is not None:  # D231: only from the widget's click, never from a model or a page.
             assert self._session.desktop is not None
+            away = mode == Mode.AWAY and hand.alone
             try:
-                self._session.desktop.hand_over(hand)
+                self._session.desktop.hand_over(hand, away=away)
             except DesktopError as exc:
                 return self._refuse(str(exc))
-            state.window, state.away = hand.window_id, mode == Mode.AWAY and hand.alone
+            state.window, state.away = hand.window_id, away
         elif mode == Mode.AWAY:
             return self._refuse("Point at a window with Zoro's widget first")
         browser = self._session.browser

@@ -165,6 +165,9 @@ class _Visit(AgentRuntime):
         )
 
 
+_RECEIPT = 10.0  # How long the next program waits for the receipt of the last one.
+
+
 class _Door(ToolServer):
     """Lets one program at a time in, and shows nothing of the folder before the person agrees."""
 
@@ -175,6 +178,7 @@ class _Door(ToolServer):
         self._offers = _offers(self._registry)
         self._visits: set[asyncio.Task[None]] = set()
         self._inside = False
+        self._leaving: asyncio.Future[None] | None = None
         self._turned_away = 0
         self.over = asyncio.Event()
         self._start()
@@ -195,6 +199,10 @@ class _Door(ToolServer):
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         process, user = _peer(writer)
+        if self._leaving is not None and same_person(user):
+            # The last program has gone and its receipt is being written: that takes a moment.
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(self._leaving), _RECEIPT)
         if self._inside or self.over.is_set() or not same_person(user):
             await self._error(writer, None, -32000, "Another program is using Zoro now")
             writer.close()
@@ -215,6 +223,7 @@ class _Door(ToolServer):
         try:
             await super()._serve(reader, writer)
         finally:
+            self._leaving = left = asyncio.get_running_loop().create_future()
             for call in list(self._busy):
                 call.cancel()
             if self._let_in is not None and not self._let_in.done():
@@ -231,7 +240,8 @@ class _Door(ToolServer):
                 await self._goodbye(state)
             finally:
                 self._start()
-                self._inside = False
+                self._inside, self._leaving = False, None
+                left.set_result(None)
                 self._visits.discard(task)
 
     async def _answer(self, writer: asyncio.StreamWriter, message: dict[str, Any]) -> None:

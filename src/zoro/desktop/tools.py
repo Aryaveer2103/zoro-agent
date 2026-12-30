@@ -331,7 +331,13 @@ def register_desktop_tools(registry: ToolRegistry, desktop: DesktopController) -
                     raise DesktopError("desktop_two_windows", "All steps must be in one window")
             except DesktopError as exc:
                 raise DesktopError(exc.code, f"Step {number}: {exc}") from None
-        plan = tuple(ready)
+        plan, asked = tuple(ready), len(ready)
+        final = [_final(step.binding, step.action, step.value) for step in plan]
+        hand = desktop.hand
+        if desktop.away and hand is not None and plan[0].binding.pid == hand.pid and any(final):
+            # Nobody is there to say yes. What comes before the first step that needs it, needs
+            # none itself and is done now; that step comes again, with a question of its own.
+            plan = plan[: final.index(True)] or plan
         text = "\n".join(f"{n}. {_step_words(step)}" for n, step in enumerate(plan, start=1))
         display = ApprovalDisplay(
             fields=(("Window", plan[0].binding.window), ("Steps", str(len(plan)))),
@@ -340,10 +346,21 @@ def register_desktop_tools(registry: ToolRegistry, desktop: DesktopController) -
             details=whole(text),
             touches=(
                 plan[0].binding.pid,
-                any(_final(step.binding, step.action, step.value) for step in plan),
+                any(final[: len(plan)]),
             ),
         )
-        return (lambda: desktop.steps(plan)), display
+
+        async def run() -> StepsResult:
+            result = await desktop.steps(plan)
+            if not result.done or len(plan) == asked:
+                return result.model_copy(update={"of": asked})
+            waits = (
+                f"Step {len(plan) + 1} ({_step_words(ready[len(plan)])}) waits for the person, so "
+                "it and what follows were not done. When the rest is right, ask for that step alone"
+            )
+            return result.model_copy(update={"done": False, "of": asked, "stopped": waits})
+
+        return run, display
 
     async def list_windows(args: BaseModel) -> WindowList:
         return await desktop.list_windows()

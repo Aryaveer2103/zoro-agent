@@ -1,6 +1,7 @@
 """Zoro's own keys on Hyprland (D226): free ones only, back after a reload, gone at the end."""
 
 import json
+import shlex
 import socket
 import sys
 import time
@@ -48,7 +49,8 @@ def test_free_keys_are_set_and_only_run_a_fixed_word():
     keys = HyprlandKeys(desk, WANTED)
     assert keys.claim() == {"voice": "Ctrl+Alt+V", "toggle": "Ctrl+Alt+Z"}
     for row, word in zip(desk.rows, ("voice", "toggle"), strict=True):
-        assert row["command"].startswith(sys.executable) and row["command"].endswith(f".py {word}")
+        assert row["command"].startswith(shlex.quote(sys.executable))
+        assert row["command"].endswith(f".py {word}")
 
 
 @pytest.mark.parametrize("key", [{"key": "V"}, {"key": "", "keycode": 55}])

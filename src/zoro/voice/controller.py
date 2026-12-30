@@ -26,7 +26,7 @@ from typing import Any, Protocol
 
 from zoro import platform
 from zoro.platform import Feature
-from zoro.shell.events import clean
+from zoro.shell.events import clean, plain
 from zoro.voice.audio import (
     BYTES_PER_SECOND,
     CAPTURE_CAP_S,
@@ -861,6 +861,7 @@ class VoiceController:
 
     def _speak(self, generation: int, tts: TextToSpeech, parts: Iterator[str]) -> None:
         """Synthesize the next sentence while the current one plays."""
+        parts = (words for words in map(plain, parts) if words)
         first = next(parts, None)
         pcm = tts.synthesize(first) if first is not None else b""
         while first is not None:

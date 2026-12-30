@@ -1,5 +1,6 @@
 """U.1 page behaviour in real Chromium with a stand-in bridge (marker: browser)."""
 
+import json
 import statistics
 
 import pytest
@@ -549,6 +550,38 @@ def test_text_for_a_page_is_in_sight_before_details_are_opened(page):
     assert "s1e3" not in seen and "external" not in seen
     page.locator("#card-technical summary").click()
     assert 'textbox "Message" (element s1e3)' in page.locator("#card-facts").inner_text()
+
+
+def shown(value: str) -> str:
+    return json.dumps(value, ensure_ascii=True)
+
+
+def test_a_card_reads_like_a_text_and_hides_nothing(page):
+    long = 'write into edit "To": "' + "nora@mail.example, " * 12 + 'priya@mail.example"'
+    first = f"1. {long}"
+    details = [shown(first[:160]), shown("… " + first[160:]), shown('2. press button "Send"')]
+    facts = [
+        ["Window", shown("Mia's birthday, Café Zoë")],
+        ["Odd", shown("two\u200bwords")],
+        ["Turned", shown("abc\u202egpj.exe")],
+        ["Mixed", shown("p\u0430ypal.example")],
+        ["Gap", shown("a   b")],
+        ["Edge", shown("name ")],
+        ["Break", shown("one\ntwo")],
+    ]
+    card = {**CARD, "tool": "desktop.steps", "facts": facts, "details": details}
+    set_view(page, base_view(running=True, approval=card))
+    said = page.locator("#card-action dd").all_inner_texts()
+    assert said[0] == "Mia's birthday, Café Zoë"
+    assert said[1:] == [value for _, value in facts[1:]]  # Exactly as they came.
+    rows = page.locator("#card-details .row").all_inner_texts()
+    assert rows == [first, '2. press button "Send"']
+
+
+def test_a_line_that_only_looks_like_the_rest_of_another_stays_its_own(page):
+    details = [shown("short"), shown("… not the rest")]
+    set_view(page, base_view(running=True, approval={**CARD, "details": details}))
+    assert page.locator("#card-details .row").all_inner_texts() == ["short", "… not the rest"]
 
 
 def test_staying_on_the_desktop_is_offered_once_and_never_taken(page):

@@ -57,6 +57,13 @@ def test_long_answers_are_spoken_sentence_by_sentence():
     assert h.tts.spoken == ["One.", "Two!", "Three?"]
 
 
+def test_the_marks_of_a_formatted_answer_are_not_read_out():
+    h = VoiceHarness(out=FakeOut(play_s=0.01))
+    h.voice.say("**Two files** moved. See `notes.md`. ---")
+    wait(lambda: len(h.out.played) >= 2)
+    assert h.tts.spoken[:2] == ["Two files moved.", "See notes.md."]
+
+
 def test_push_to_talk_stops_speech_at_once():
     h = VoiceHarness(out=FakeOut(play_s=5.0))
     h.voice.say("A long answer that takes a while to speak.")

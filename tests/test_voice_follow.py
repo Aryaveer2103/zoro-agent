@@ -94,12 +94,14 @@ def test_speech_after_a_pause_belongs_to_the_same_request():
 
 def test_long_talk_is_decoded_in_parts_and_loses_nothing():
     stt = Quick("First do the long thing.")
-    stt.silence = 0.5
+    stt.silence = 0.0
     h = begin(stt)
     h.mic.speak(20)
-    wait(lambda: len(stt.finals) == 1)
-    stt.text, stt.silence = "Then mail it.", 0.4
+    stt.silence = 0.5  # The pause comes when all of it was said, also on a busy computer.
+    wait(lambda: len(stt.finals) == 1 and h.voice._kept is not None)
+    stt.text, stt.silence = "Then mail it.", 0.0
     h.mic.speak(3)
+    stt.silence = 0.4
     wait(lambda: len(stt.finals) == 2)
     assert len(stt.finals[1]) <= 3 * BYTES_PER_SECOND  # Not the twenty seconds again.
     h.voice.release()

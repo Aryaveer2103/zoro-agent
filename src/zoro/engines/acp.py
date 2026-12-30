@@ -220,6 +220,7 @@ class AcpRun(BoxedProgram):
         self._asked = 0  # The number of the running prompt.
         self._messages = 0
         self._closed = True  # The running model message is complete.
+        self._early = False  # Its count came before its text, and it has used no tool yet.
         self._text = ""
         self._name: Any = None
         self._counted = 0  # Tokens of this turn that were told already.
@@ -261,6 +262,7 @@ class AcpRun(BoxedProgram):
 
     async def send(self, text: str) -> None:
         self._counted, self._closed, self._text, self._name = 0, True, "", None
+        self._early = False
         self._number += 1
         self._asked = self._number
         content = [{"type": "text", "text": text}]
@@ -454,6 +456,7 @@ class AcpRun(BoxedProgram):
             if not ours and status in ("in_progress", "completed"):
                 return [around(name)]
             began = [] if self._messages else self._new_message()
+            self._early = False
             return [*began, Uses(self._message, str(update["toolCallId"]))]
         if status in ("in_progress", "completed") and self.tool(update):
             name = self.tool(update)
@@ -467,7 +470,12 @@ class AcpRun(BoxedProgram):
 
     def _new_message(self, name: Any = None) -> list[Event]:
         """`name` is the program's own for the message, if it gives one. A count of tokens can come
-        in the middle of a message, and what follows still belongs to it."""
+        in the middle of a message, and what follows still belongs to it. It can also come before
+        the text: then the text gives the message its name, and is no message of its own."""
+        if self._early and (name is None or self._name in (None, name)):
+            self._name = name if name is not None else self._name
+            return []
+        self._early = False
         if self._closed and name is not None and name == self._name:
             self._closed = False
         if not self._closed:
@@ -746,11 +754,12 @@ class _AntigravityRun(AcpRun):
             # told one after the other, so which one is the last is never known.
             # It can come more than once for one message, each time with the whole count.
             used = _count(update, "used")
-            same = not self._closed and self._messages == self._used_by
-            before = self._used if same else 0
+            open_ = not self._closed or self._early
+            before = self._used if open_ and self._messages == self._used_by else 0
             if used <= before:
                 return []
             told = self._message_ended(self.usage(used - before, 0), whole=False)
+            self._early = self._early or bool(told[:-1])  # The count itself began the message.
             self._used, self._used_by = used, self._messages
             return told
         return super()._update(update)

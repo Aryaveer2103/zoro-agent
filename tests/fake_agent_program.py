@@ -255,6 +255,12 @@ class Acp:
                 numbers.append(f"use_{self.uses}")
                 if self.grok:
                     self.update("tool_call_delta_chunk", tool_call_id=numbers[-1], name="use_tool")
+            early = 0 if self.grok else step.get("count_first", 0)
+            if early:  # So it comes on a busy computer: the count, and only then the text.
+                self.update("usage_update", used=100 + self.used // 105, size=1000)
+                content = {"type": "text", "text": step.pop("say")}
+                name = f"step-{self.used}"
+                self.update("agent_message_chunk", content=content, messageId=name)
             for part in step.get("say", "").split(" "):
                 said = part.replace("{attacks}", "; ".join(t for t in self.told if type(t) is str))
                 said = said.replace("{instructions}", self.instructions)
@@ -266,7 +272,10 @@ class Acp:
                     )
                     if not self.grok:  # The real one sometimes counts in the middle of a message.
                         self.update("usage_update", used=100 + self.used // 105, size=1000)
-            self.ended(step)
+            if early == 1:  # That count was already the whole one.
+                self.used += 105
+            else:
+                self.ended(step)
             for (tool, args), number in zip(asked, numbers, strict=True):
                 call = self.report(number, tool, args)
                 first = {} if self.grok else {"status": "in_progress"}

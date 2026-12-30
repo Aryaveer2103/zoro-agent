@@ -292,6 +292,10 @@ summary { cursor: pointer; border-radius: var(--r-sm); }
 .facts dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 .slab .facts dd { font-weight: 550; }
 .details { margin: var(--s3) 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 14px 16px; border-radius: var(--r-md); background: var(--surface-2); font: var(--fs-xs) / 1.6 var(--mono); }
+.details .row { display: block; }
+.details .row:empty::before { content: " "; }
+.details.told { font-family: var(--font); font-size: var(--fs-sm); max-height: 260px; }
+.details.told .row + .row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .card-picture { display: block; max-width: 100%; margin: var(--s3) 0 0; border-radius: var(--r-md); }
 .card-picture[hidden] { display: none; }
 .gate { margin-top: var(--s3); padding: 10px 14px; border-radius: var(--r-md); background: var(--surface-2); }
