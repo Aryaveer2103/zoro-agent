@@ -13,6 +13,8 @@ from zoro.desktop.eyes import tiles
 from zoro.desktop.tools import register_desktop_look
 from zoro.tools.base import ToolCall, ToolError
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Zoom and eyes are for Linux")
+
 SPOT = {"picture": "p1", "what": "the red circle", "sure": True}
 
 

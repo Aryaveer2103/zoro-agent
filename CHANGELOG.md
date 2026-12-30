@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com), and versions 
 - A folder is listed whole, up to 100 entries at a time instead of 10.
 - `zoro demo` keeps its undo apart from yours, and a partial undo is shown as a failure.
 - The Team screen is gone: several readers were slower than one agent when measured.
+- An app and a folder can be used in the same task.
+- Claude Code renewing its own sign-in is no longer taken for a change by the agent.
 
 ## 1.0.0-alpha.5 (2026-12-30)
 

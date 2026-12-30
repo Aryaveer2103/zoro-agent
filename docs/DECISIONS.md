@@ -1,5 +1,19 @@
 # Architectural decisions
 
+## 2026-12-30: D218 The first look at a window also with a folder open
+
+Found while the film was recorded, before the release: with a folder open and an app allowed, every task about that app ended at
+once. Since D206 Zoro reads the window before the first model call, and the guard for folder work (it checks that the fixed part
+of a request leaves room for reading) allowed nothing before that call. It now knows this one reading and does not count it as
+fixed, because the request drops it when it needs the room. The benchmarks never had a folder and an app together; a test has
+now.
+
+## 2026-12-30: D217 One more lock of Claude Code's own renewal
+
+Found while the film was recorded: Claude Code now also makes `.storage-write.lock`, an empty folder, when it renews its sign-in.
+Zoro took it for something new that could give orders and switched the program off, as before D189. Exactly this name counts as
+the program's own from now on. `.storage-write.lock.json` and every other new name still stop it.
+
 ## 2026-12-30: D216 No visible effect is not a failure
 
 An old task found it: a painted button took the click and showed nothing, Zoro reported that nothing looked different, and the

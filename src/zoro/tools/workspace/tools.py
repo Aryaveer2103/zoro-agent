@@ -61,6 +61,10 @@ def _evidence_reserve(max_iterations: int) -> int:
 ADMISSION_MARGIN_BYTES = 4410
 
 
+def _first_look(observation: object) -> bool:
+    return isinstance(observation, dict) and observation.get("tool") == "desktop.observe"
+
+
 class WorkspaceAdmissionProvider:
     """Validate the actual first prefix before delegating any model call; never alter it."""
 
@@ -76,14 +80,20 @@ class WorkspaceAdmissionProvider:
     async def generate(self, request: GenerationRequest) -> Generation:
         if not self.admitted or request.context.get("iteration") == 1:
             seen = request.context.get("observations")
-            # Remembered text is put there before the first call (D91); nothing else may be.
+            # Remembered text (D91) and the first look at an open window (D206) are put there
+            # before the first call; nothing else may be. The window makes room for later reads.
+            before = seen if isinstance(seen, list) else []
+            stays = [o for o in before if not _first_look(o)]
             early = [
-                o
-                for o in (seen if isinstance(seen, list) else [])
-                if not isinstance(o, dict) or o.get("call_id") != MEMORY_RECALL_ID
+                o for o in stays if not isinstance(o, dict) or o.get("call_id") != MEMORY_RECALL_ID
             ]
+            prefix = request
+            if len(stays) < len(before):
+                prefix = request.model_copy(
+                    update={"context": {**request.context, "observations": stays}}
+                )
             if early or (
-                input_bytes(request) + self.evidence_reserve_bytes > self.prefix_limit_bytes
+                input_bytes(prefix) + self.evidence_reserve_bytes > self.prefix_limit_bytes
             ):
                 raise ProviderError(
                     "workspace_configuration_error",

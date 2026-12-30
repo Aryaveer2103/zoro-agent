@@ -343,6 +343,7 @@ async def test_a_hostile_program_gets_nowhere(settings, tmp_path):
         ("new_orders", "settings.local.json"),
         ("new_folder", "local"),
         ("nearly_a_lock", ".oauth_refresh.lock.json"),
+        ("nearly_that_lock", ".storage-write.lock.json"),
         ("full_lock", "history.jsonl.lock"),
         ("full_lock_folder", "history.jsonl.lock"),
         ("lock_of_nothing", "hooks.lock"),

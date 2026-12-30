@@ -1455,7 +1455,11 @@ class DesktopController:
         if unseen or any(n.password for n in focused or tree.nodes):
             raise DesktopError(
                 "desktop_password_field",
-                "The keys could go to a password field, so Zoro sends none to this window",
+                "This app does not say where the keys would go. It could be a password field, so "
+                "none were sent, and the same step will be refused again. Set the text of a field "
+                "by its ID, or focus this window first, which moves it in front of the person"
+                if unseen
+                else "The keys could go to a password field, so Zoro sends none to this window",
             )
         if presses(strokes) and any(FINANCIAL.search(n.name) for n in focused or tree.nodes):
             raise DesktopError(

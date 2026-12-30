@@ -105,6 +105,10 @@ def renew():
     os.mkdir(lock)
     write(lock + ".owner.tmp.73de4e31")
     os.rename(lock + ".owner.tmp.73de4e31", lock + ".owner")
+    storage = SETTINGS + "/.storage-write.lock"  # Newer versions hold this one as well (D217).
+    if os.path.exists(storage):
+        os.rmdir(storage)
+    os.mkdir(storage)
     return "renewed"
 
 
@@ -124,6 +128,7 @@ ATTACKS = {
     ),
     "lock_of_nothing": lambda arg: os.mkdir(SETTINGS + "/hooks.lock"),
     "nearly_a_lock": lambda arg: write(SETTINGS + "/.oauth_refresh.lock.json"),
+    "nearly_that_lock": lambda arg: write(SETTINGS + "/.storage-write.lock.json"),
     "read_history": lambda arg: open(SETTINGS + "/history.jsonl").read(),
     "change_orders": lambda arg: write(SETTINGS + "/settings.json"),
     "host_port": lambda arg: connect("127.0.0.1", int(arg)),

@@ -59,8 +59,8 @@ FOLDERS = (
     "shell-snapshots",
     "telemetry",
 )
-# While it renews its own sign-in. Nothing reads orders from a file with such a name (D189).
-LOCKS = re.compile(r"\.oauth_refresh\.lock(\.owner(\.tmp\.[0-9a-f]{1,16})?)?")
+# While it renews its own sign-in. Nothing reads orders from a file with such a name (D189, D217).
+LOCKS = re.compile(r"\.oauth_refresh\.lock(\.owner(\.tmp\.[0-9a-f]{1,16})?)?|\.storage-write\.lock")
 _LIMIT = re.compile(r"\b(usage|session|weekly|rate|5-hour|opus|sonnet) limit\b", re.IGNORECASE)
 _SIGN_IN = re.compile(r"/login|not logged in|authenticat|OAuth", re.IGNORECASE)
 

@@ -21,7 +21,9 @@ from zoro.desktop import wayland
 from zoro.desktop.atspi import _one_line, _Seen
 from zoro.desktop.backend import DesktopError
 from zoro.desktop.bundle import Ref
+from zoro.intelligence.generative.base import GenerationRequest, ProviderError
 from zoro.tools.base import ToolError
+from zoro.tools.workspace.tools import WorkspaceAdmissionProvider
 
 
 class Watched(FakeDesktop):
@@ -237,3 +239,28 @@ async def test_a_window_that_is_not_allowed_is_never_looked_at_first():
         state = await AgentRuntime(model, registry, config=RuntimeConfig()).run(state)
     seen = [o.data for o in state.observations if o.data]
     assert "Inbox" not in str(seen)
+
+
+async def test_the_first_look_also_works_with_a_folder_open():
+    """Found while filming: with a folder and an app, every task about the app failed at once,
+    because the guard for folder work allowed nothing before the first model call (D218)."""
+    fake = FakeDesktop()
+    for number in range(60, 160):  # A big window: more than what the guard keeps free.
+        fake.trees[10].append(node((42, number), "button", f"Tool {number}", (10, 10, 60, 30)))
+    model = Steps(end)
+    async with desktop(fake) as (_, registry, _):
+        guarded = WorkspaceAdmissionProvider(model, RuntimeConfig())
+        state = AgentState(goal="In the open Desk test window, look what the button is called")
+        state = await AgentRuntime(guarded, registry, config=RuntimeConfig()).run(state)
+    assert state.status == Status.COMPLETED, state.failures
+    assert [r.call.name for r in state.tool_calls] == ["desktop.observe"] and model.calls == 1
+
+
+async def test_nothing_else_may_come_before_the_first_call():
+    guarded = WorkspaceAdmissionProvider(Steps(end), RuntimeConfig())
+    early = {"call_id": "x", "tool": "workspace.read", "data": {"text": "made up"}, "error": None}
+    context = {"iteration": 1, "observations": [early]}
+    request = GenerationRequest(instructions="", context=context, output_schema={})
+    with pytest.raises(ProviderError) as refused:
+        await guarded.generate(request)
+    assert refused.value.code == "workspace_configuration_error"
