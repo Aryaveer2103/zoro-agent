@@ -1,6 +1,7 @@
 """The person's own agent program in the window (D173): plain words, the vendor's own sign-in."""
 
 import asyncio
+import sys
 from types import SimpleNamespace
 
 import httpx
@@ -128,7 +129,9 @@ async def test_sign_in_from_a_terminal(monkeypatch, capsys):
     async def status():
         return ready
 
-    one = SimpleNamespace(name="Grok Build", sign_in=lambda: ["/bin/true"], status=status)
+    one = SimpleNamespace(
+        name="Grok Build", sign_in=lambda: [sys.executable, "-c", ""], status=status
+    )
     monkeypatch.setattr(engines, "offered", lambda: {"grok-build": one})
     assert await models_cli.run(["sign-in", "grok-build"]) == 0
     assert "Grok Build is ready" in capsys.readouterr().out
