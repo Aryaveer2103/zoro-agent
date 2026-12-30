@@ -6,6 +6,9 @@ import threading
 from dataclasses import replace
 
 import pytest
+
+pytest.importorskip("jeepney", reason="the accessibility bus is Linux only")
+
 from desktop_fakes import FakeDesktop, node
 from test_app_shortcuts import Steps, end
 from test_desktop import desktop, element, observe, run

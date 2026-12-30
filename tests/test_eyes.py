@@ -224,6 +224,8 @@ def test_the_compositor_wakes_them_and_an_idle_window_costs_nothing(tmp_path, hy
     import json
 
     private_desktop = pytest.importorskip("private_desktop")
+    if private_desktop.MISSING or hyprland and private_desktop.hyprland_missing():
+        pytest.skip("needs sway or Hyprland, dbus-run-session and wtype")
     (tmp_path / "app.py").write_text(textwrap.dedent(APP))
     (tmp_path / "inside.py").write_text(INSIDE)
     command = [sys.executable, str(tmp_path / "inside.py"), str(tmp_path)]

@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import sys
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -28,6 +29,10 @@ from zoro.policy.approvals import ApprovalDecision
 from zoro.session import Session, run_goal
 from zoro.tools.base import ToolError
 
+linux = pytest.mark.skipif(
+    sys.platform == "win32", reason="Shortcuts, zoom and AT-SPI are for Linux; Windows refuses them"
+)
+
 MOVERS = ["{CTRL+SHIFT+TAB}", "{F6}", "{CTRL+PAGEDOWN}", "{CTRL+L}", "{SHIFT+F6}", "{CTRL+1}"]
 
 
@@ -44,6 +49,7 @@ def test_editing_keys_stay_where_they_are(keys):
     assert not moves_on(parse_keys(keys))
 
 
+@linux
 @pytest.mark.parametrize("mover", ["{TAB}", *MOVERS])
 @pytest.mark.parametrize("front", [True, False])
 async def test_no_text_after_a_mover_where_a_password_field_is(mover, front):
@@ -61,6 +67,7 @@ async def test_no_text_after_a_mover_where_a_password_field_is(mover, front):
     assert not fake.key_log and not fake.hidden_keys
 
 
+@linux
 @pytest.mark.parametrize(
     "drawn",
     [
@@ -227,6 +234,7 @@ async def test_a_learned_switch_knows_which_way():
     assert "on" in fake.find(10, (42, 5)).states and not fake.performed
 
 
+@linux
 async def test_a_shortcut_in_small_letters_is_no_typed_text():
     fake = FakeDesktop()
     fake.focused_pair = (10, (42, 3))
@@ -235,6 +243,7 @@ async def test_a_shortcut_in_small_letters_is_no_typed_text():
     assert "<CTRL+S>" in draft.summary[0] and not draft.plan.params
 
 
+@linux
 @pytest.mark.parametrize("pid,counts", [(777, False), (5, True)])
 def test_only_a_window_of_the_same_app_shows_that_a_press_arrived(pid, counts, monkeypatch):
     from zoro.desktop import atspi
@@ -336,6 +345,7 @@ async def test_no_menu_opens_in_a_window_behind_the_person(opener):
     assert refused.value.code == "desktop_not_foreground" and not fake.performed
 
 
+@linux
 @pytest.mark.parametrize("keys", ["{F10}", "{SHIFT+F10}"])
 async def test_no_menu_key_goes_to_a_window_behind_the_person(keys):
     fake = FakeDesktop(can_hide=True)
