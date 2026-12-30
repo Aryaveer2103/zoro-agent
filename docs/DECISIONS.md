@@ -1,5 +1,22 @@
 # Architectural decisions
 
+## 2026-12-30: D220 What is real in the film
+
+The owner asked for designed 3D scenes instead of a plain recording, so the film mixes both. Real recordings: the Zoro window with
+its card, and both runs of "Sort 12 files" with their windows. The clock beside them is the measured time from Send to done without
+the time the person took to answer (6.1 s and 0.5 s); the first run is shown at double speed and says so. Designed: the flying files, the Undo key, the
+letter with the note behind it, the three jobs and the end. They show only things that Zoro does: twelve files, three folders and the names
+from the real plan, writing a note in a window behind, and tasks at the same time. In the card the pointer was moved to "Go ahead"
+by the film; in the recording the harness agreed without a pointer. A Calc total in the background was taken out again,
+because Zoro could not do that in the test.
+
+## 2026-12-30: D219 The style of the film
+
+Three tests of six seconds: A, a small 3D studio; B, flat type and shapes; C, a zoomed recording. A was chosen. The owner had asked
+for 3D and motion graphics, files and undo become things that are understood without sound, and one yellow line can travel
+through every scene. B looked like many other films. C was honest but small and dense, so it stays as part of A. Made with three.js and Chromium, picture by
+picture. HyperFrames was not used: real motion blur in 3D needed a renderer of its own. The film is outside Zoro's own dependencies.
+
 ## 2026-12-30: D218 The first look at a window also with a folder open
 
 Found while the film was recorded, before the release: with a folder open and an app allowed, every task about that app ended at

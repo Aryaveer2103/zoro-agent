@@ -97,6 +97,14 @@ uv run python scripts/bench_shortcut.py mine --model claude-code:claude-haiku-5-
 A search in a small shop: 6.1 s, 4 model calls and about 10,700 tokens with Haiku. As a shortcut: 0.15 s and
 0 model calls, with every change still approved. The shop answers at once; on a slow site the gain is smaller.
 
+The same sorting job as in the film, recorded once: twelve files into three folders, Claude Code with Sonnet 5.6. The time runs
+from Send to done, without the time the person took to answer the card.
+
+| | Time | Model calls | Tokens |
+| --- | ---: | ---: | ---: |
+| First time, with the model | 6.1 s | 2 | 7,400 |
+| As a saved shortcut | 0.5 s | 0 | 0 |
+
 ## Does it look things up?
 
 ```bash

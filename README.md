@@ -1,5 +1,9 @@
-<p align="center"><img src="installer/icon.svg" width="96" alt="The Zoro mark: a Z drawn in one line"></p>
-<h1 align="center">Zoro</h1>
+<h1 align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/media/zoro-dark.svg">
+<img src="docs/media/zoro-light.svg" height="84" alt="Zoro">
+</picture>
+</h1>
 <h3 align="center">The open-source AI that runs your computer.</h3>
 <p align="center">Say what you want. Zoro works in your files, browser and apps, with the model or subscription you already have.</p>
 <p align="center">
@@ -8,7 +12,10 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-f3f4f6?labelColor=0b0c0e" alt="Licence: GPL 3.0 or later"></a>
 </p>
 
-![Zoro sorts a messy folder, sorts new files again without a model, and takes everything back](docs/media/demo.gif)
+<p align="center">
+<a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.6/zoro-film-1080p60.mp4"><img src="docs/media/film.webp" width="960" alt="Zoro shows its plan, files fly into three folders, one press on Undo brings them all back. Click for the whole film with sound."></a>
+<br><sub><a href="https://github.com/Aryaveer2103/zoro-agent/releases/download/v1.0.0-alpha.6/zoro-film-1080p60.mp4">Watch the film</a>, 48 seconds, with sound</sub>
+</p>
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Aryaveer2103/zoro-agent/main/install.sh | bash
@@ -18,13 +25,23 @@ curl -fsSL https://raw.githubusercontent.com/Aryaveer2103/zoro-agent/main/instal
 
 ## What it does
 
-**Files.** Sort, rename, search, write and summarise in a folder you choose. PDF, Word and Excel included. One click takes
-all of it back.
+### Files
 
-**Browser.** Zoro reads pages, compares offers and fills in forms in a browser of its own. Watch it, or take over at any time.
+Sort, rename, search, write and summarise in a folder you choose. PDF, Word and Excel included. One click takes all of it back.
 
-**Apps.** Zoro uses the programs you allow, such as LibreOffice, GIMP or Obsidian. It works behind your window while you go on
-typing in front.
+<img src="docs/media/files.webp" width="100%" alt="A recording at its real speed: Zoro asks, the person agrees, twelve files are sorted into three folders and then taken back">
+
+### Browser
+
+Zoro reads pages, compares offers and fills in forms in a browser of its own. Watch it, or take over at any time.
+
+<img src="docs/media/browser.webp" width="100%" alt="Zoro's browser on a practice page: it types a name, chooses the 10:40 boat, enters two seats and holds them">
+
+### Apps
+
+Zoro uses the programs you allow, such as LibreOffice, GIMP or Obsidian, also behind your window while you go on typing.
+
+<img src="docs/media/apps.webp" width="100%" alt="A picture in GIMP before and after the task: turn harbour.png upright and save it">
 
 ## How it works
 
@@ -68,7 +85,7 @@ answers, no tokens.
 | Real tasks in apps, files and websites | **16 of 16** right with Claude Sonnet 5.6; 9 of 16 in the version before |
 | Tasks its builder had never seen | **6 of 8**, twice, and it said so when it was not done |
 | Pressing a button in a very large window | **0.17 s**, checked; 0.97 s before |
-| The same sorting job as a learned shortcut | **0.2 s and 0 tokens**; 4.2 s and 7,400 tokens with the model |
+| The same sorting job as a learned shortcut | **0.5 s and 0 tokens**; 6.1 s and 7,400 tokens with the model |
 
 One laptop, one model. Other models do less well. All runs, with every missed goal and wrong answer:
 [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
