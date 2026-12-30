@@ -46,29 +46,54 @@ def whisper_folders(
     )
 
 
+def _speech(
+    root: Path, settings: VoiceSettings
+) -> tuple[Callable[[], SpeechToText], str | None, bool]:
+    """The speech engine, a notice, and whether it is quick on the CPU (D229).
+
+    Parakeet hears 25 European languages on every computer. Whisper stays for what it does not
+    cover: another language, when its large model was asked for, or a choice in voice.json. It also
+    goes on where the new files are not there yet."""
+    from zoro.voice.engines import ParakeetEngine, WhisperEngine
+
+    chosen = settings.cpu_model != "auto"
+    others = settings.language != "en" and not models.problems(root, models.WHISPER_FILES)
+    found = models.problems(root, models.PARAKEET_FILES)
+    if not found and not chosen and not others:
+        folder = root / models.PARAKEET_DIR
+        return lambda: ParakeetEngine(folder, settings.language), None, True
+    main, cpu_folder, notice = whisper_folders(root, settings)
+    small = cpu_folder != main
+    lacks = (
+        [] if small and cuda_problem() is not None else models.problems(root, models.WHISPER_FILES)
+    )
+    if lacks and small:  # Only the small model was installed: it runs on either device.
+        main, lacks = cpu_folder, []
+    if lacks:
+        raise models.ModelRefused(models.missing_message(lacks if chosen or not found else found))
+    if notice is None and found and not chosen and not others:
+        notice = f"Better speech recognition is ready to download: run {models.SETUP_COMMAND}"
+    spare = cpu_folder if small and cpu_folder != main else None
+    return lambda: WhisperEngine(main, settings.language, cpu_folder=spare), notice, small
+
+
 def load(controller: VoiceController, root: Path, settings: VoiceSettings, *, speech: bool) -> None:
     if controller.closed:  # close() is the cancellation signal (D36).
         return
-    # Every byte of what is used is hashed before anything loads.
-    folder, cpu_folder, folder_notice = whisper_folders(root, settings)
-    small = cpu_folder != folder
-    found = (
-        [] if small and cuda_problem() is not None else models.problems(root, models.WHISPER_FILES)
-    )
-    if found and small:  # Only the small model was installed: it runs on either device.
-        folder, found = cpu_folder, []
-    found += models.problems(root, models.KOKORO_FILES) if speech else []
-    if found:
-        controller.unavailable(models.missing_message(found))
+    try:  # Every byte of what is used is hashed before anything loads.
+        engine, notice, quick = _speech(root, settings)
+        found = models.problems(root, models.KOKORO_FILES) if speech else []
+        if found:
+            raise models.ModelRefused(models.missing_message(found))
+    except models.ModelRefused as exc:
+        controller.unavailable(str(exc))
         return
     if controller.closed:
         return
     try:
-        from zoro.voice.engines import KokoroEngine, WhisperEngine
+        from zoro.voice.engines import KokoroEngine
 
-        stt: SpeechToText = WhisperEngine(
-            folder, settings.language, cpu_folder=cpu_folder if cpu_folder != folder else None
-        )
+        stt = engine()
         tts: TextToSpeech | None = None
         if speech:
             tts = KokoroEngine(
@@ -83,10 +108,10 @@ def load(controller: VoiceController, root: Path, settings: VoiceSettings, *, sp
         return
     if controller.closed:
         return
-    slow = SLOW_MODE if stt.device == "cpu" and not small else None
+    slow = SLOW_MODE if stt.device == "cpu" and not quick else None
     if slow and stt.problem and sys.platform.startswith("linux"):
         slow = f"{SLOW_MODE}: {stt.problem}"[:300]  # D127 L3: say why CUDA is not used.
-    notices = (folder_notice, slow)
+    notices = (notice, slow)
     controller.ready(stt, tts, notice="; ".join(n for n in notices if n) or None)
     load_wake(controller, root, settings)
 

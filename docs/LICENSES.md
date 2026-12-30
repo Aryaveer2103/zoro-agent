@@ -12,8 +12,7 @@ computer from its own publisher when you install Zoro or its voice.
 | What | Licence |
 | --- | --- |
 | Code, documentation, the Z mark and the icon | GPL-3.0-or-later |
-| Archivo (part of the font), `ui/fonts/archivo.woff2` | SIL OFL 1.1, text beside the font |
-| JetBrains Mono (part of the font), `ui/fonts/jbmono.woff2` | SIL OFL 1.1, text beside the font |
+| Hanken Grotesk, Newsreader, Geist, Geist Mono and Figtree (parts of the fonts), `ui/fonts/*.woff2` | SIL OFL 1.1, texts beside the fonts |
 
 ## Ideas and small parts from other projects
 
@@ -40,7 +39,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 | What | When | Licence |
 | --- | --- | --- |
 | Chromium, by Playwright | install | BSD-3-Clause and others |
-| Whisper small.en and tiny.en, large-v3-turbo with an NVIDIA card (CTranslate2 form) | `zoro-voice-setup` | MIT |
+| Parakeet Ultra by Moondream, from NVIDIA's Parakeet TDT 0.6B v3 (8-bit ONNX form by Olicorne) | `zoro-voice-setup` | CC-BY-4.0 |
+| Whisper tiny.en; small.en with `--cpu-small`, large-v3-turbo with `--large` (CTranslate2 form) | `zoro-voice-setup` | MIT |
 | Kokoro-82M v1.0 and its voices | `zoro-voice-setup` | Apache-2.0 |
 | Silero VAD (inside faster-whisper) | install | MIT |
 | uv | install | MIT or Apache-2.0 |
@@ -116,6 +116,7 @@ Every package that Zoro can install on any system, with all extras. The table is
 | nvidia-cublas-cu12 | 12.9.2.10 | NVIDIA's own licence (extra `nvidia` only) |
 | nvidia-cuda-nvrtc-cu12 | 12.9.86 | NVIDIA's own licence (extra `nvidia` only) |
 | nvidia-cudnn-cu12 | 9.27.0.42 | NVIDIA's own licence (extra `nvidia` only) |
+| onnx-asr | 0.13.0 | MIT |
 | onnxruntime | 1.31.0 | MIT |
 | openpyxl | 3.1.5 | MIT |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause |

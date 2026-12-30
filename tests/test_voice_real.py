@@ -45,12 +45,26 @@ def root():
 def whisper(root):
     from zoro.voice.engines import WhisperEngine, describe_whisper
 
+    if found := models.problems(root, models.WHISPER_FILES):  # Optional since D229.
+        pytest.skip(models.missing_message(found))
     started = time.perf_counter()
     engine = WhisperEngine(root / models.WHISPER_DIR, "en")
     seconds = time.perf_counter() - started
     description = describe_whisper(engine.device, engine.compute_type, engine.problem)
     print(f"\n{description}, load {seconds:.1f} s")
     return engine
+
+
+@pytest.fixture(scope="module")
+def parakeet(root):
+    from zoro.voice.engines import ParakeetEngine
+
+    return ParakeetEngine(root / models.PARAKEET_DIR, "en")
+
+
+@pytest.fixture(params=["parakeet", "whisper"])
+def listener(request):
+    return request.getfixturevalue(request.param)
 
 
 @pytest.fixture(scope="module")
@@ -72,26 +86,26 @@ def test_installed_model_files_match_the_pinned_hashes(root):
 
 
 @pytest.mark.parametrize("name", sorted(TEXTS))
-def test_whisper_transcribes_the_fixtures(whisper, name):
-    transcript = whisper.transcribe(pcm_of(name), partial=False)
+def test_the_fixtures_are_understood(listener, name):
+    transcript = listener.transcribe(pcm_of(name), partial=False)
     errors = evaluate.word_errors(TEXTS[name], transcript.text)
     print(f"\n{name}: {transcript.text!r} logprob {transcript.avg_logprob:.3f}")
     assert errors / len(evaluate.normalize(TEXTS[name])) <= 0.2
 
 
-def test_release_to_final_for_a_5_second_command(whisper):
+def test_release_to_final_for_a_5_second_command(listener):
     pcm = pcm_of("five_seconds.wav")
     times = []
     for _ in range(5):
         started = time.perf_counter()
-        whisper.transcribe(pcm, partial=False)
+        listener.transcribe(pcm, partial=False)
         times.append((time.perf_counter() - started) * 1000)
-    print(f"\nfinal decode of 5.1 s on {whisper.device}: median {statistics.median(times):.0f} ms")
+    print(f"\nfinal decode of 5.1 s on {listener.device}: median {statistics.median(times):.0f} ms")
     assert statistics.median(times) < 10_000
 
 
-def test_the_controller_with_real_whisper_gives_command_text(whisper):
-    h = VoiceHarness(stt=whisper, partial_s=0.7)
+def test_the_controller_gives_command_text(listener):
+    h = VoiceHarness(stt=listener, partial_s=0.7)
     h.voice.press()
     pcm = pcm_of("approve.wav")
     for start in range(0, len(pcm), 2560):
@@ -114,11 +128,11 @@ def test_kokoro_speaks_and_the_fixed_phrases_are_ready_at_once(kokoro):
     assert time.perf_counter() - started < 0.05  # Synthesized once at load.
 
 
-def test_whisper_vad_finds_the_end_of_speech(whisper):
+def test_the_end_of_speech_is_found(listener):
     pcm = pcm_of("weather.wav") + b"\x00\x00" * 16000
-    silence = whisper.trailing_silence(pcm)
+    silence = listener.trailing_silence(pcm)
     assert silence is not None and 1.0 <= silence <= 1.6
-    assert whisper.trailing_silence(b"\x00\x00" * 16000) is None
+    assert listener.trailing_silence(b"\x00\x00" * 16000) is None
 
 
 def frames(pcm):
@@ -202,7 +216,10 @@ def test_the_real_shell_loads_voice_and_stops_cleanly(tmp_path):
 
 def test_the_real_linux_shell_loads_voice_and_stops_cleanly(tmp_path):
     """D127 L3 twin of the Windows shell test: zoro-shell with WebKitGTK, Playwright and the CUDA
-    libraries in one process; voice and the wake word load; SIGTERM runs the Quit shutdown."""
+    libraries in one process; voice and the wake word load; SIGTERM runs the Quit shutdown.
+
+    Always in a private desktop, started again from here: it shows a window and opens the
+    microphone, and neither may happen in the session of the person who runs the tests."""
     import os
     import signal
     import subprocess
@@ -212,10 +229,34 @@ def test_the_real_linux_shell_loads_voice_and_stops_cleanly(tmp_path):
 
     if not sys.platform.startswith("linux"):
         pytest.skip("Linux shell")
+    import private_desktop
+
     from zoro.shell.unix_instance import send
 
-    if send("ping") is not None:
-        pytest.skip("a zoro-shell is already running")
+    if os.environ.get("ZORO_TEST_PRIVATE_DESKTOP") != "1":
+        if private_desktop.MISSING:
+            pytest.skip("needs " + ", ".join(private_desktop.MISSING))
+        data = tmp_path / "data" / "Zoro"
+        (data / "models").mkdir(parents=True)  # Zoro's own files refuse a path with a link.
+        for folder in models.model_root().iterdir():
+            (data / "models" / folder.name).symlink_to(folder.resolve())
+        this = f"{Path(__file__)}::test_the_real_linux_shell_loads_voice_and_stops_cleanly"
+        done = private_desktop.run(
+            tmp_path,
+            [sys.executable, "-m", "pytest", "-q", "-m", "voice_models", "-p", "no:cacheprovider"]
+            + [
+                "--rootdir",
+                str(Path(__file__).parents[1]),
+                "--basetemp",
+                str(tmp_path / "in"),
+                this,
+            ],
+            timeout=150,
+            extra={"XDG_DATA_HOME": str(data.parent)},
+        )
+        assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-2000:]
+        assert "1 passed" in done.stdout, done.stdout[-1000:]
+        return
     secret = "sk-ZORO-SECRET-" + uuid.uuid4().hex
     env = {**os.environ, "ZORO_MODEL": "m", "ZORO_API_KEY": secret}
     env["ZORO_BASE_URL"] = "http://127.0.0.1:9/v1"

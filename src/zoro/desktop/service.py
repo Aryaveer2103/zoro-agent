@@ -34,6 +34,7 @@ from zoro.desktop.backend import (
 )
 from zoro.desktop.geometry import Monitor, Rect, center, contains, monitor_for
 from zoro.desktop.guard import is_password_manager
+from zoro.desktop.hand import Hand
 from zoro.desktop.keys import Stroke
 from zoro.desktop.worker import UiaWorker
 from zoro.policy.approvals import _DIRECTION
@@ -349,6 +350,7 @@ class DesktopController:
         show_s: float = 45.0,
     ):
         self.allow = allow
+        self.hand: Hand | None = None  # D231: the window the person gave to this task.
         self._real_backend = backend_factory is _default_backend
         self._worker = UiaWorker(backend_factory, queue_size=queue_size)
         self._highlighter = highlighter
@@ -620,6 +622,33 @@ class DesktopController:
                 )
             )
         return WindowList(windows=views, truncated=truncated)
+
+    async def front(self) -> Hand | None:
+        """The window the person is in, for the widget: its name only, nothing is read."""
+
+        def job(b: DesktopBackend) -> RawWindow | None:
+            window = b.window(b.foreground())
+            if window is None or b.owned(window.pid):
+                window = next((w for w in b.windows(MAX_WINDOWS) if not b.owned(w.pid)), None)
+            if window is None or self._elevated(b, window):
+                return None
+            return None if is_password_manager(window.process, window.app) else window
+
+        window = await self._worker.call(job, self._observe_s)
+        if window is None:
+            return None
+        title = clean(window.title, TITLE_CHARS)
+        return Hand(self._window_id(window), window.pid, window.process, title)
+
+    def hand_over(self, hand: Hand) -> None:
+        """Only the person's click leads here; `take_back` ends it with the task."""
+        self.window_binding(hand.window_id)  # It must be one that `front` found.
+        self.allow.lend(hand.process)
+        self.hand = hand
+
+    def take_back(self) -> None:
+        self.allow.lend("")
+        self.hand = None
 
     def window_binding(self, window_id: str) -> WindowBinding:
         binding = self._windows.get(window_id)

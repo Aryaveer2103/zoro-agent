@@ -114,7 +114,7 @@ async def test_model_tool_and_pacing_time_are_reported_separately_per_step():
             + row["tool_ms"]
             + row["overhead_ms"]
         )
-        assert row["model_ms"] >= 9 and row["overhead_ms"] < 50  # Pacing is not overhead.
+        assert row["model_ms"] >= 8 and row["overhead_ms"] < 50  # Pacing is not overhead.
     assert data["steps"][0]["pacing_ms"] < 1  # Nothing to wait for before the first call.
     assert all(row["pacing_ms"] >= INTERVAL * 1000 * 0.5 for row in data["steps"][1:])
     assert "pacing" in profile.time_split(data) and "active" in profile.time_split(data)

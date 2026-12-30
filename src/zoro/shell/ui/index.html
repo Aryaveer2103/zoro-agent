@@ -1,11 +1,15 @@
 <!doctype html>
-<html lang="en" data-scheme="dark" data-accent="amber">
+<html lang="en" data-scheme="dark" data-palette="zoro" data-font="zoro">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src blob:; font-src 'self'">
 <title>Zoro</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="palettes.css">
 <link rel="stylesheet" href="app.css">
+<script src="scene.js" defer></script>
+<script src="looks.js" defer></script>
 <script src="mark.js" defer></script>
 <script src="md.js" defer></script>
 <script src="memory.js" defer></script>
@@ -15,15 +19,16 @@
 <script src="app.js" defer></script>
 </head>
 <body>
+<div class="scene" id="scene" aria-hidden="true"></div>
 <div class="app" id="app">
   <nav class="rail" aria-label="Zoro">
     <span class="mark" id="rail-mark"></span>
     <div class="tabs" role="tablist" aria-label="Places" aria-orientation="vertical">
       <button class="tab" role="tab" id="tab-chat" data-mode="chat" aria-selected="true" aria-controls="view-chat">
-        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v10H9l-4 3v-3H3z"/></svg><span>Talk</span>
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H9.5L6 17.4v-2.9H4A1.5 1.5 0 0 1 2.5 13V6A1.5 1.5 0 0 1 4 4.500z"/></svg><span>Talk</span>
       </button>
       <button class="tab" role="tab" id="tab-memory" data-mode="memory" aria-selected="false" aria-controls="view-memory" tabindex="-1">
-        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h9l3 3v11H4zM7 8h6M7 11h6M7 14h3"/></svg><span>Memory</span>
+        <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 3H15a1.5 1.5 0 0 1 1.5 1.500v12.200L10.2 13.6 4 16.700V4.500A1.5 1.5 0 0 1 5.5 3zM7.5 7h5.500M7.5 10h3.5"/></svg><span>Memory</span>
       </button>
       <button class="tab" role="tab" id="tab-autonomy" data-mode="autonomy" aria-selected="false" aria-controls="view-autonomy" tabindex="-1">
         <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 .01 0zM10 6v4.2l3 1.8"/></svg><span>Routines</span>
@@ -64,9 +69,8 @@
         <div class="column">
           <div class="open" id="open">
             <span class="mark mark-big" id="open-mark"></span>
-            <h1 id="greeting">What should we do?</h1>
-            <p id="greeting-sub">Say it in your own words. I ask before I change anything.</p>
-            <ul class="starts" id="suggestions" aria-label="Things to try"></ul>
+            <h1 id="greeting">Hello</h1>
+            <p id="greeting-sub">What can I take off your hands?</p>
           </div>
           <div class="thread" id="thread" aria-live="polite"></div>
         </div>
@@ -174,6 +178,8 @@
         <div class="menu menu-up menu-right" id="model-menu" role="listbox" aria-label="Models" hidden></div>
         <div class="menu menu-up" id="slash-menu" role="listbox" aria-label="Commands" hidden></div>
       </form>
+      <ul class="starts" id="suggestions" aria-label="Things to try"></ul>
+      <div class="offer" id="offer" hidden></div>
     </div>
   </div>
 

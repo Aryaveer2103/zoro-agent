@@ -10,6 +10,7 @@ import concurrent.futures
 import ctypes
 import logging
 import os
+import stat
 import sys
 import threading
 from collections.abc import Callable
@@ -30,17 +31,19 @@ from zoro.intelligence.generative.preflight import startup_check
 from zoro.intelligence.generative.registry import ModelChoice
 from zoro.intelligence.generative.vision import picture_goes_to, sees_images
 from zoro.memory.service import default_path as default_memory_path
-from zoro.notify import notify
+from zoro.notify import Notice, notify
 from zoro.persona.settings import Companion
 from zoro.platform import Feature, System, local_data
-from zoro.product import DATA_FOLDER, NAME
+from zoro.product import DATA_FOLDER, NAME, VERSION
 from zoro.session import Session, open_session
+from zoro.shell import hyprland_keys
 from zoro.shell.bridge import make_bridge
 from zoro.shell.commands import CommandThread
 from zoro.shell.core import ShellCore
 from zoro.shell.events import EventLog, LogHandler
 from zoro.shell.hotkey import HotkeyTaken, HotkeyThread, label, parse
 from zoro.shell.instance import SingleInstance
+from zoro.shell.pet_panel import PetProcess, possible
 from zoro.shell.start import load_companion, start_hub
 from zoro.shell.window import START_OPTIONS, WindowDriver, create_window
 from zoro.telemetry import configure_logging
@@ -77,6 +80,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--talk-hotkey",
         default=DEFAULT_TALK_HOTKEY,
         help="Hold to speak a command (default: ctrl+alt+v)",
+    )
+    parser.add_argument(
+        "--no-keys", action="store_true", help="Hyprland: do not set Zoro's keys while it runs"
     )
     parser.add_argument("--no-voice", action="store_true", help="No microphone and no speech")
     parser.add_argument("--no-speech", action="store_true", help="Zoro does not speak replies")
@@ -163,15 +169,22 @@ def single_instance(hotkey: str) -> Any:
         unix = UnixSingleInstance()
         try:
             acquired = unix.acquire()
+            if not acquired:
+                from zoro.shell.second_start import open_again
+
+                if not open_again(
+                    unix,
+                    tell=lambda text: print(text, file=sys.stderr),
+                    busy=lambda: _say_unseen(Notice.UPDATE_WAITS),
+                ):
+                    raise SystemExit(0)
         except InstanceRefused as exc:
             print(str(exc), file=sys.stderr)
             raise SystemExit(1) from None
-        if not acquired:
-            print("Zoro shell is already running (zoro-shell --toggle shows it)", file=sys.stderr)
-            raise SystemExit(1)
         return unix
     instance = SingleInstance(MUTEX_NAME)
     if not instance.acquire():
+        instance.show_other()
         print(f"Zoro shell is already running ({label(hotkey)})", file=sys.stderr)
         raise SystemExit(1)
     return instance
@@ -373,12 +386,37 @@ def _on_console_close(shell: Shell) -> None:
     ctypes.windll.kernel32.SetConsoleCtrlHandler(_console_handler, True)
 
 
+def _unseen() -> bool:
+    """Started from a menu or a key: nobody reads what is printed. A pipe has a reader."""
+    try:
+        return not (os.isatty(2) or stat.S_ISFIFO(os.fstat(2).st_mode))
+    except OSError:
+        return True
+
+
+def _say_unseen(notice: Notice) -> None:
+    if _unseen():
+        asyncio.run(notify(notice))
+
+
 def main() -> None:
     args = parse_args()
     platform.exit_unless_available(Feature.SHELL)  # D127
     for word in ("toggle", "quick", "voice", "stop"):
         if getattr(args, word, False):
             raise SystemExit(_control(word))
+    try:
+        _start(args)
+    except SystemExit as exc:
+        if exc.code not in (0, None, 130):
+            _say_unseen(Notice.NOT_STARTED)
+        raise
+    except Exception:
+        _say_unseen(Notice.NOT_STARTED)
+        raise
+
+
+def _start(args: argparse.Namespace) -> None:
     _require_window_toolkit()
     if args.model.strip():
         startup_check(args.model, args.base_url)
@@ -455,12 +493,28 @@ def _linux_controls(
     ui: WindowDriver,
     voice: VoiceController | None,
     stop: Callable[[], Any],
+    replace: Callable[[], str] = lambda: "busy",
 ) -> CommandThread:
     """D127 L2: the window-command thread plus the control socket's words."""
     commands = CommandThread(on_command=ui.run)
     commands.start()
+
+    def show() -> str:
+        shown = threading.Event()
+
+        def bring() -> None:
+            ui.bring()
+            shown.set()
+
+        commands.call(bring)
+        # A window that is still loading comes by itself; one that hangs is reported.
+        return "ok" if shown.wait(2.0) or not ui.loaded else "stuck"
+
     args.instance.serve(
         {
+            "version": lambda: VERSION,
+            "show": show,
+            "replace": replace,
             "toggle": lambda: commands.call(ui.toggle),
             "quick": lambda: commands.call(ui.quick),
             "voice": lambda: commands.call(voice.talk) if voice is not None else True,
@@ -468,6 +522,20 @@ def _linux_controls(
         }
     )
     return commands
+
+
+def _linux_keys(
+    args: argparse.Namespace, companion: Companion, voice: bool
+) -> tuple[hyprland_keys.HyprlandKeys | None, dict[str, str]]:
+    """D226: on Hyprland the shell sets its own keys while it runs."""
+    if args.no_keys:
+        return None, {}
+    main = args.hotkey if args.hotkey_given else companion.hotkey or hyprland_keys.TOGGLE
+    wanted = {"toggle": main, "quick": hyprland_keys.QUICK, "stop": hyprland_keys.STOP}
+    if voice:
+        talk = args.talk_hotkey if args.talk_given else companion.talk_hotkey
+        wanted["voice"] = talk or hyprland_keys.TALK
+    return hyprland_keys.start(wanted)
 
 
 def _on_signals(shell: "Shell") -> None:
@@ -509,6 +577,13 @@ def _run(args: argparse.Namespace) -> int:
     core = ShellCore(log, ui, voice=voice, companion=companion, settings_path=settings_file)
     core.folder_picker = ui.pick_folder
     core.memory.saver = ui.save_file
+    core.looks.saver = ui.save_file
+    core.looks.opener = ui.open_file
+    if possible():
+        core.pet.start, core.pet.window_hidden = PetProcess, lambda: ui.hidden
+        core.pet.place_file = settings_file.with_name("widget.json") if settings_file else None
+        if voice is not None:
+            voice.elsewhere = core.pet.takes_talk
     core.apps_path = apps_path(args)
     if core.apps_path is not None and core.apps_path.is_file():
         import json
@@ -558,12 +633,31 @@ def _run_with(
         for shell in calls:
             shell.call(core.stop_now)
 
+    def replace() -> str:
+        """A newer Zoro was opened: quit, unless a task runs. Decided on the task's own loop."""
+        answer: list[str] = []
+        decided = threading.Event()
+
+        def decide() -> None:
+            answer.append("busy" if core.busy else "ok")
+            decided.set()
+            if not core.busy:
+                core.quit()
+
+        asked = any(shell.call(decide) for shell in calls)
+        return answer[0] if asked and decided.wait(2.0) else "stuck"
+
+    keys: hyprland_keys.HyprlandKeys | None = None
     if hotkey is None:
-        hotkey = cast(HotkeyThread, _linux_controls(args, ui, voice, stop_now))
+        hotkey = cast(HotkeyThread, _linux_controls(args, ui, voice, stop_now, replace))
+        keys, labels = _linux_keys(args, companion, voice is not None)
         core.hotkeys = {
             "main": "zoro-shell --toggle",
             "talk": "zoro-shell --voice" if voice is not None else "",
+            **{f"{word}_key": shown for word, shown in labels.items()},
         }
+        if voice is not None:
+            voice.talk_key = labels.get("voice", "")
     else:
         core.hotkeys = {
             "main": label(combo),
@@ -663,6 +757,7 @@ def _run_with(
             action_format=args.action_format,
             rate_limit_wait_s=30,
             desktop_config=args.desktop_config,
+            pointing=core.pet.start is not None,
             memory_path=memory_path,
             phase8_config=args.phase8_config,
             **options,
@@ -716,14 +811,19 @@ def _run_with(
         window = create_window(NAME, make_bridge(shell.call, core, log, ask=shell.ask))
         window.events.closing += ui.on_closing
         ui.attach(window, hotkey)
+        ui.changed = lambda: shell.call(core.window_changed)
         if platform.available(Feature.HOTKEY):
             _on_console_close(shell)
+            args.instance.on_show(ui.show)
             talk = "" if voice is None else f"; hold {label(talk_combo)} to speak"
             print(f"Zoro shell started; press {label(combo)}{talk}", file=sys.stderr)
         else:
             _on_signals(shell)
+            talk = core.hotkeys.get("voice_key", "")
             print(
-                "Zoro shell started; show or hide it with `zoro-shell --toggle` "
+                f"Zoro shell started; press {talk} to speak"
+                if talk
+                else "Zoro shell started; show or hide it with `zoro-shell --toggle` "
                 "(give it a key: docs/USER_GUIDE.md)",
                 file=sys.stderr,
             )
@@ -733,14 +833,23 @@ def _run_with(
             _load_voice(voice)
         webview.start(**START_OPTIONS)
     finally:
+        if keys is not None:
+            keys.close()
         shell.close()
     if shell.console_stop:
         print("Zoro shell stopped (Ctrl+C, Ctrl+Break or console close)", file=sys.stderr)
         return 130
     if shell.error is not None:
-        print(f"Zoro shell stopped: {exception_chain(shell.error)}", file=sys.stderr)
+        print(f"Zoro shell stopped: {_why(shell.error)}", file=sys.stderr)
         return 1
     return 0
+
+
+def _why(error: BaseException) -> str:
+    """Class names, as an exception's text can hold secrets; `FormatRefused` has fixed words."""
+    from zoro.storage import FormatRefused
+
+    return str(error) if isinstance(error, FormatRefused) else exception_chain(error)
 
 
 def _model_sees(core: ShellCore) -> bool:

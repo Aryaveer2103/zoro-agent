@@ -332,7 +332,7 @@ def test_runtime_appends_persona_after_the_unchanged_base_text():
 def test_settings_defaults_and_round_trip(tmp_path):
     path = tmp_path / "settings.json"
     assert persona_settings.load(path) == Companion()
-    saved = persona_settings.patch(Companion(), {"name": "Mira", "accent": "teal"})
+    saved = persona_settings.patch(Companion(), {"name": "Mira", "palette": "ocean"})
     persona_settings.save(path, saved)
     assert persona_settings.load(path) == saved
     assert json.loads(path.read_text(encoding="utf-8"))["name"] == "Mira"
@@ -346,7 +346,17 @@ def test_settings_defaults_and_round_trip(tmp_path):
         {"name": "Zo\u202ero"},
         {"name": "a\nb"},
         {"look": "bear"},
-        {"accent": "#ff0000"},
+        {"accent": "teal"},
+        {"palette": "neon"},
+        {"own_accent": "red"},
+        {"own_base": "#FFF"},
+        {"font": "comic"},
+        {"scene": "../x"},
+        {"motion": "wild"},
+        {"dim": 0},
+        {"blur": 41},
+        {"text_size": True},
+        {"person": "a<b"},
         {"style": "flirty"},
         {"language": "fr"},
         {"undo_history": 0},
@@ -360,6 +370,13 @@ def test_settings_defaults_and_round_trip(tmp_path):
 def test_settings_patch_refuses_bad_values(patch):
     with pytest.raises(ValueError):
         persona_settings.patch(Companion(), patch)
+
+
+def test_settings_of_an_older_version_keep_everything_but_the_retired_colour(tmp_path):
+    path = tmp_path / "settings.json"
+    old = {"name": "Mira", "accent": "teal", "theme": "dark", "_format_version": 1}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    assert persona_settings.load(path) == Companion(name="Mira", theme="dark")
 
 
 def test_corrupt_or_oversized_settings_fall_back_to_defaults(tmp_path):

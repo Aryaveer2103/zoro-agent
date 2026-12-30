@@ -94,7 +94,25 @@ def test_a_detection_plays_a_tone_then_captures_until_one_second_of_silence():
     assert armed(h)  # Idle again: armed again.
 
 
-def test_wake_capture_is_cut_at_15_seconds():
+def test_a_missing_speaker_does_not_lose_the_command_after_hello_zoro():
+    stt = FakeStt(text="open the weather page")
+    h = wake_harness(stt=stt)
+
+    def refuse(*_):
+        raise RuntimeError("no device")
+
+    h.voice.set_wake(True)
+    assert armed(h)
+    h.out.play = refuse
+    h.mic.speak(seconds=0.08, level=WAKE_LEVEL)
+    wait(lambda: h.view()["mic"] == "listening")
+    stt.silence = lambda pcm: None if len(pcm) < BYTES_PER_SECOND else 1.0
+    h.mic.speak(seconds=1.5)
+    wait(lambda: h.view()["final"] is not None)
+    assert h.view()["final"]["text"] == "open the weather page"
+
+
+def test_wake_capture_is_cut_at_a_minute():
     stt = FakeStt()
     h = wake_harness(stt=stt)
     h.voice.set_wake(True)
@@ -102,10 +120,10 @@ def test_wake_capture_is_cut_at_15_seconds():
     h.mic.speak(seconds=0.08, level=WAKE_LEVEL)
     wait(lambda: h.view()["mic"] == "listening")
     stt.silence = 0.0  # Speech never stops.
-    h.mic.speak(seconds=16)
+    h.mic.speak(seconds=61)
     wait(lambda: h.view()["final"] is not None)
     assert h.view()["final"]["cut"] is True
-    assert len(stt.finals[-1]) == 15 * BYTES_PER_SECOND
+    assert len(stt.finals[-1]) == 60 * BYTES_PER_SECOND
 
 
 def test_no_speech_after_the_wake_word_sends_nothing():

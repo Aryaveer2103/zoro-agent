@@ -20,7 +20,7 @@
 curl -fsSL https://raw.githubusercontent.com/Aryaveer2103/zoro-agent/main/install.sh | bash
 ```
 
-**Linux, alpha.** 64-bit Intel or AMD. No root needed. [Read the script](install.sh) or see [what it installs](#install).
+**Linux, alpha.** 64-bit Intel or AMD. One command, everything included. [Read the script](install.sh) or see [what it installs](#install).
 
 ## What it does
 
@@ -71,7 +71,7 @@ answers, no tokens.
 
 ## Privacy and control
 
-- Speech is recognised on your computer. Listening uses no tokens, and Zoro answers with a voice.
+- Speech is recognised on your computer, without a graphics card. Listening uses no tokens, and Zoro answers with a voice.
 - Zoro sees only the folder and the apps you allow. Password managers and the lock screen stay closed to it.
 - It never types passwords, codes or card numbers, and it refuses buttons that say they pay or order.
 - Your model's provider receives what a task needs: text, and pictures of a window when Zoro has to look.
@@ -99,8 +99,9 @@ One laptop, one model. Other models do less well. All runs, with every missed go
 
 ## Install
 
-The command above puts Zoro and its own browser into your home folder, about 1.5 GB. If your system lacks a package for the
-window, it prints the command for Arch, Debian, Fedora or Ubuntu.
+One command gets everything: Zoro, its own browser, the voice files and the packages your system lacks (Arch, Debian, Fedora, Ubuntu).
+It shows that last command first, and your system asks for your password. The rest needs no root and stays in your home folder, about
+2.3 GB. Then the window opens and you choose a model.
 
 ```bash
 zoro demo         # a real sort and its undo, without an account or a model

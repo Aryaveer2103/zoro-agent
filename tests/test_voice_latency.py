@@ -180,18 +180,16 @@ def test_small_cpu_model_files_are_pinned_to_one_commit_and_never_default():
     assert model.size == 483_545_366
 
 
-@pytest.mark.parametrize("nvidia", [True, False])
-def test_setup_downloads_what_this_computer_needs(monkeypatch, tmp_path, nvidia):
+def test_setup_downloads_the_same_on_every_computer(monkeypatch, tmp_path):
     asked = []
-    monkeypatch.setattr(engines, "cuda_problem", lambda: None if nvidia else "no CUDA device")
-    speech = models.KOKORO_FILES + models.WAKE_FILES
+    usual = models.PARAKEET_FILES + models.KOKORO_FILES + models.WAKE_FILES
     large, small = models.WHISPER_FILES, models.SMALL_EN_FILES
     monkeypatch.setattr(models, "model_root", lambda: tmp_path)
     monkeypatch.setattr(models, "setup", lambda root, files, client: asked.append(files) or 0)
     for argv, expected in (
-        ([], (large if nvidia else small) + speech),
-        (["--cpu-small"], (large + small if nvidia else small) + speech),
-        (["--large", "--cpu-small"], large + small + speech),
+        ([], usual),
+        (["--cpu-small"], usual + small),
+        (["--large", "--cpu-small"], usual + large + small),
     ):
         monkeypatch.setattr("sys.argv", ["zoro-voice-setup", *argv])
         with pytest.raises(SystemExit) as done:
@@ -201,10 +199,6 @@ def test_setup_downloads_what_this_computer_needs(monkeypatch, tmp_path, nvidia)
     with pytest.raises(SystemExit) as done:
         models.main()
     assert done.value.code == 2
-
-
-def test_other_languages_need_the_large_model():
-    assert models.wanted([], nvidia=False, english=False)[:1] == models.WHISPER_FILES[:1]
 
 
 def test_the_default_is_the_small_model_on_the_cpu_when_it_is_installed(tmp_path):
@@ -220,7 +214,9 @@ def test_the_default_is_the_small_model_on_the_cpu_when_it_is_installed(tmp_path
 
 
 @pytest.mark.parametrize("cuda", [None, "no CUDA device"])
-@pytest.mark.parametrize("installed", [{"small"}, {"large"}, {"large", "small"}, set()])
+@pytest.mark.parametrize(
+    "installed", [{"small"}, {"large"}, {"large", "small"}, set(), {"new", "large"}]
+)
 def test_voice_loads_with_whichever_speech_model_is_installed(
     tmp_path, monkeypatch, cuda, installed
 ):
@@ -235,11 +231,19 @@ def test_voice_loads_with_whichever_speech_model_is_installed(
     def problems(root, files=(), deep=True):
         if files == models.WHISPER_FILES:
             return [] if "large" in installed else ["large missing"]
+        if files == models.PARAKEET_FILES:
+            return [] if "new" in installed else ["new missing"]
         if files == models.SMALL_EN_FILES:
             return [] if "small" in installed else ["small missing"]
         return []
 
+    class Parakeet(FakeStt):
+        def __init__(self, folder, language):
+            super().__init__()
+            loaded.append(folder)
+
     monkeypatch.setattr(engines, "WhisperEngine", Whisper)
+    monkeypatch.setattr(engines, "ParakeetEngine", Parakeet)
     monkeypatch.setattr(loader, "cuda_problem", lambda: cuda)
     monkeypatch.setattr(loader, "load_wake", lambda *args: None)
     monkeypatch.setattr(models, "problems", problems)
@@ -256,6 +260,13 @@ def test_voice_loads_with_whichever_speech_model_is_installed(
     if not installed:
         assert not loaded and "zoro-voice-setup" in off[0]
         return
+    if "new" in installed:
+        assert loaded == [tmp_path / models.PARAKEET_DIR] and controller.notice is None
+        loader.load(controller, tmp_path, VoiceSettings(cpu_model="large-v3-turbo"), speech=False)
+        loader.load(controller, tmp_path, VoiceSettings(language="auto"), speech=False)
+        assert loaded[1:] == [tmp_path / models.WHISPER_DIR] * 2
+        return
+    assert "zoro-voice-setup" in controller.notice  # It works, and there is something better.
     name = models.SMALL_EN_DIR
     if installed == {"large"} or (cuda is None and "large" in installed):
         name = models.WHISPER_DIR

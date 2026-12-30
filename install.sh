@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# Installs, updates or removes Zoro for the current user on Linux. No root, no sudo.
+# Installs, updates or removes Zoro for the current user on Linux, with everything it needs.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Aryaveer2103/zoro-agent/main/install.sh | bash
 #
 # What it does, in order:
+#   0. if system packages are missing (GTK, WebKitGTK, PortAudio, Bubblewrap, ...), it shows the
+#      command and starts your system's own installer, which asks for your password. Nothing else
+#      runs with more rights than yours. --no-system leaves this out;
 #   1. downloads uv (one pinned version, checked against the SHA-256 below);
 #   2. downloads Zoro's newest release and checks it against its published SHA-256;
 #   3. installs Python 3.12 and the exact packages of uv.lock, with the tools that build some of
 #      them and Zoro itself (each package and tool is checked by its hash);
 #   4. downloads the browser that Zoro controls (Chromium, by Playwright, over HTTPS; Playwright
 #      publishes no checksum for it);
-#   5. adds the commands to ~/.local/bin and an entry to the applications menu.
+#   5. adds the commands to ~/.local/bin and an entry to the applications menu;
+#   6. downloads the voice files (870 MB; each one is checked by its
+#      SHA-256) and opens the window. --no-voice and --no-start leave these out.
 # Everything lives in one folder. It asks for no key, opens no folder and changes no setting.
 
 set -euo pipefail
@@ -39,21 +44,30 @@ Installs $NAME for the current user. Usage: install.sh [options]
   --update          get the newest release (your data and settings stay)
   --uninstall       remove $NAME (your data stays; add --delete-data to remove it too)
   --from PATH       install from a folder or a .tar.gz on this computer instead of GitHub
-  --version TAG     install this release, for example v1.0.0-alpha.8
+  --version TAG     install this release, for example v1.0.0-alpha.9
   --no-window       only the terminal commands
   --no-browser      do not download the browser now
+  --no-voice        do not download the voice files now
+  --no-system       do not install missing system packages; only say which command does
+  --no-start        do not open the window at the end
 EOF
 }
 
-# The packages that the window, the voice and the browser need from the system. Zoro never
-# installs them itself: it prints the command for this system.
+# The command for the packages that the window, the voice and the browser need from the system.
 system_command() {
-  local id=""
+  local id="" grim="" layer="" layer_debian=""
+  # Pictures of a window, and Zoro on the desktop, on the two desktops where it can work in apps.
+  if command -v Hyprland >/dev/null || command -v sway >/dev/null; then
+    grim=" grim"
+    layer=" gtk4-layer-shell"
+    # Ubuntu 24.04 does not have it, and one unknown name would stop the whole command.
+    if apt-cache show gir1.2-gtk4layershell-1.0 >/dev/null 2>&1; then layer_debian=" gir1.2-gtk4layershell-1.0"; fi
+  fi
   [ -r /etc/os-release ] && id="$(. /etc/os-release && printf '%s %s' "${ID:-}" "${ID_LIKE:-}")"
   case " $id " in
-    *" arch "*) say "sudo pacman -S --needed gcc pkgconf cairo gobject-introspection gtk3 webkit2gtk-4.1 at-spi2-core portaudio bubblewrap nss alsa-lib" ;;
-    *" fedora "* | *" rhel "*) say "sudo dnf install gcc pkgconf-pkg-config cairo-gobject-devel gobject-introspection-devel glib2-devel gtk3 webkit2gtk4.1 at-spi2-core portaudio bubblewrap nss alsa-lib" ;;
-    *" debian "* | *" ubuntu "*) say "sudo apt install gcc pkg-config libcairo2-dev libgirepository-2.0-dev gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-atspi-2.0 libportaudio2 bubblewrap libnss3 libgbm1 libasound2t64" ;;
+    *" arch "*) say "sudo pacman -S --needed gcc pkgconf cairo gobject-introspection gtk3 webkit2gtk-4.1 at-spi2-core portaudio bubblewrap nss alsa-lib$grim$layer" ;;
+    *" fedora "* | *" rhel "*) say "sudo dnf install gcc pkgconf-pkg-config cairo-gobject-devel gobject-introspection-devel glib2-devel gtk3 webkit2gtk4.1 at-spi2-core portaudio bubblewrap nss alsa-lib$grim$layer" ;;
+    *" debian "* | *" ubuntu "*) say "sudo apt install gcc pkg-config libcairo2-dev libgirepository-2.0-dev gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-atspi-2.0 libportaudio2 bubblewrap libnss3 libgbm1 libasound2t64$grim$layer_debian" ;;
     *) say "(install GTK 3, WebKitGTK 4.1, AT-SPI, PortAudio, Bubblewrap, a C compiler, pkg-config and the development files of cairo and GObject Introspection 2.0)" ;;
   esac
 }
@@ -61,6 +75,59 @@ system_command() {
 can_build_window() {
   command -v pkg-config >/dev/null && { command -v cc >/dev/null || command -v gcc >/dev/null; } &&
     pkg-config --exists girepository-2.0 cairo cairo-gobject
+}
+
+# Looks for the things themselves, not for package names, which differ between systems.
+system_complete() {
+  can_build_window && command -v bwrap >/dev/null || return 1
+  if command -v Hyprland >/dev/null || command -v sway >/dev/null; then
+    command -v grim >/dev/null || return 1
+  fi
+  local libraries name
+  libraries="$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null)" || return 1
+  for name in libgtk-3.so.0 libwebkit2gtk-4.1.so.0 libatspi.so.0 libportaudio.so.2 libnss3.so libasound.so.2; do
+    case "$libraries" in *"$name"*) ;; *) return 1 ;; esac
+  done
+  for name in Gtk-3.0 WebKit2-4.1 Atspi-2.0; do
+    compgen -G "/usr/lib*/girepository-1.0/$name.typelib" >/dev/null ||
+      compgen -G "/usr/lib/*/girepository-1.0/$name.typelib" >/dev/null || return 1
+  done
+}
+
+# Whether a person is there to type a password. The script itself may come through a pipe.
+has_terminal() { (: </dev/tty) 2>/dev/null; }
+
+get_system_packages() {
+  [ "$SYSTEM" = yes ] && [ "$WINDOW" = yes ] || return 0
+  ! system_complete || return 0
+  local wanted words
+  wanted="$(system_command)"
+  case "$wanted" in "sudo "*) ;; *) return 0 ;; esac
+  command -v sudo >/dev/null && has_terminal || return 0
+  say "$NAME needs a few packages of your system. Your system asks for your password:"
+  say "  $wanted"
+  say ""
+  read -ra words <<<"$wanted"
+  if [ "${words[1]}" = apt ]; then sudo apt update </dev/tty || true; fi
+  "${words[@]}" </dev/tty || say "They were not installed. $NAME goes on without them."
+}
+
+get_voice() {
+  [ "$VOICE" = yes ] && [ "$WINDOW" = yes ] || return 0
+  say "Getting the voice files. Everything else is ready; Ctrl+C skips this."
+  local result=0
+  trap : INT
+  "$ROOT/current/venv/bin/zoro-voice-setup" || result=$?
+  trap - INT
+  [ "$result" = 0 ] || VOICE=missing
+}
+
+# The first time the window opens by itself, on a desktop and with a person there.
+open_window() {
+  [ "$START" = yes ] && [ "$FIRST" = yes ] && [ "$WINDOW" = yes ] || return 0
+  [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && has_terminal || return 0
+  setsid "$BIN/zoro-shell" </dev/null >/dev/null 2>&1 &
+  say "The window opens now."
 }
 
 fetch() { curl -fsSL --proto '=https' --retry 3 -o "$2" "$1"; }
@@ -143,6 +210,8 @@ install_zoro() {
   mkdir -p "$ROOT" "$BIN"
   free="$(df -Pk "$ROOT" | awk 'NR==2 {print $4}')"
   [ "$free" -gt 3000000 ] || stop "it needs 3 GB of free space in $ROOT"
+  [ -L "$ROOT/current" ] || FIRST=yes
+  get_system_packages
   get_uv
   get_source
   if [ "$WINDOW" = yes ]; then
@@ -188,7 +257,7 @@ install_zoro() {
   for old in "${ROOT:?}"/versions/*; do
     if [ "$old" = "$new" ]; then continue; fi
     if in_use "$old"; then
-      say "$NAME is still running. Quit it and start it again to use the new version."
+      say "$NAME is still running. Open it again from the menu: then the new version takes over."
     else
       rm -rf -- "${old:?}"
     fi
@@ -208,7 +277,9 @@ Categories=Utility;
 Terminal=false
 EOF
   fi
+  get_voice
   report
+  open_window
 }
 
 report() {
@@ -231,8 +302,12 @@ report() {
     *) say ""; say "$BIN is not in your PATH. Add it, or type the whole path: $BIN/zoro" ;;
   esac
   say ""
+  if [ "$VOICE" = missing ]; then say "The voice files are not here yet. Get them with: zoro-voice-setup"; fi
+  if [ "$WINDOW" = yes ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+    say "Speak: press Ctrl+Alt+V while $NAME runs, and again when you have finished."
+  fi
   say "Next: choose a model in the window, or with: zoro-models add groq"
-  say "Voice: zoro-voice-setup     Update: zoro update     Remove: zoro uninstall"
+  say "Update: zoro update     Remove: zoro uninstall"
 }
 
 uninstall() {
@@ -273,7 +348,8 @@ clean_up() {
 }
 
 main() {
-  ACTION=install FROM="" TAG="" WINDOW=yes BROWSER=yes DELETE_DATA=no UNFINISHED="" TEMP=""
+  ACTION=install FROM="" TAG="" WINDOW=yes BROWSER=yes DELETE_DATA=no UNFINISHED=""
+  VOICE=yes SYSTEM=yes START=yes FIRST=no TEMP=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --update) ACTION=update ;;
@@ -283,6 +359,9 @@ main() {
       --version) [ $# -gt 1 ] || stop "--version needs a release name"; TAG="$2"; shift ;;
       --no-window) WINDOW=no ;;
       --no-browser) BROWSER=no ;;
+      --no-voice) VOICE=no ;;
+      --no-system) SYSTEM=no ;;
+      --no-start) START=no ;;
       -h | --help) usage; exit 0 ;;
       *) usage >&2; exit 2 ;;
     esac

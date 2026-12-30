@@ -1,7 +1,6 @@
 "use strict";
-// Zoro's mark (D165): a Z drawn in one line whose diagonal has a gap. The gap is the idea: Zoro
-// stops there and asks before it crosses. The mark also says what Zoro is doing. Its state comes
-// only from real state (the view the page pulls). Built with createElementNS; no markup strings.
+// Zoro itself (PROMPT_6): the living pointer of the film. It shows what Zoro is doing, and its state
+// comes only from real state (the view the page pulls). Built with createElementNS; no markup strings.
 (function () {
   var NS = "http://www.w3.org/2000/svg";
   var STATES = [
@@ -18,16 +17,34 @@
     return el;
   }
 
+  var SHAPE = "M17 11V46L26 37.5 32.6 53 42 49 35.4 34 48 33Z";
+  var made = 0;
+
+  // A soft body from one path: a fat round outline in the same colour. The light is a gradient whose
+  // colours come from the style sheet, so every colour scheme shades it by itself.
   function build(container) {
+    var id = "z" + (made += 1);
     var svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("viewBox", "0 0 48 48");
+    svg.setAttribute("viewBox", "0 0 64 64");
     svg.setAttribute("aria-hidden", "true");
     svg.setAttribute("focusable", "false");
-    node("path", { d: "M7 10.5H38L28.2 20.4", class: "k-half k-top" }, svg);
-    node("path", { d: "M19.8 27.6L10 37.5H41", class: "k-half k-low" }, svg);
-    node("path", { d: "M29.5 19L18.5 29", class: "k-bridge" }, svg);
-    node("path", { d: "M7 10.5H38L10 37.5H41", pathLength: "100", class: "k-run" }, svg);
-    node("rect", { x: 21, y: 21, width: 6, height: 6, class: "k-dot" }, svg);
+    var defs = node("defs", {}, svg);
+    var light = node("linearGradient", { id: id, gradientUnits: "userSpaceOnUse", x1: 14, y1: 8, x2: 40, y2: 54 }, defs);
+    node("stop", { offset: "0", class: "z-top" }, light);
+    node("stop", { offset: "0.45", class: "z-mid" }, light);
+    node("stop", { offset: "1", class: "z-low" }, light);
+    node("ellipse", { cx: 32, cy: 59.5, rx: 13, ry: 2.6, class: "z-shadow" }, svg);
+    node("circle", { cx: 31, cy: 31, r: 27, class: "z-ring" }, svg);
+    var body = node("g", { class: "z-body" }, svg);
+    var paint = { d: SHAPE, class: "z-shape", fill: "url(#" + id + ")", stroke: "url(#" + id + ")" };
+    node("path", paint, body);
+    node("path", { d: "M16.4 14.5V32", class: "z-shine" }, body);
+    var eyes = node("g", { class: "z-eyes" }, body);
+    node("rect", { x: 22, y: 24.5, width: 4.4, height: 9.6, rx: 2.2, class: "z-eye" }, eyes);
+    node("rect", { x: 31, y: 24.5, width: 4.4, height: 9.6, rx: 2.2, class: "z-eye" }, eyes);
+    var smile = node("g", { class: "z-glad" }, body);
+    node("path", { d: "M21.4 31.5Q24.2 26.5 27 31.5", class: "z-line" }, smile);
+    node("path", { d: "M30.4 31.5Q33.2 26.5 36 31.5", class: "z-line" }, smile);
     container.appendChild(svg);
   }
 
@@ -109,7 +126,7 @@
         started: performance.now(),
         duration: speech.frame_ms * speech.levels.length,
         frames: speech.levels.map(function (level) {
-          return { transform: "scale(" + (0.5 + level * 1.7) + ")" };
+          return { transform: "scale(" + (1 + level * 0.1) + "," + (1 + level * 0.05) + ")" };
         }),
       };
     }
@@ -126,7 +143,7 @@
       return;
     }
     live().forEach(function (el) {
-      var dot = el.dataset.fixedState ? null : el.querySelector(".k-dot");
+      var dot = el.dataset.fixedState ? null : el.querySelector(".z-shape");
       if (!dot || !dot.animate) {
         return;
       }
@@ -167,10 +184,54 @@
     }, 900);
   }
 
+  // At rest it only blinks, once in a while, and only in the window the person is looking at.
+  var blinkTimer = null;
+
+  function blink() {
+    clearTimeout(blinkTimer);
+    if (away || suspended || reduced()) {
+      return;
+    }
+    blinkTimer = setTimeout(function () {
+      live().forEach(function (el) { el.dataset.blink = "1"; });
+      setTimeout(function () {
+        live().forEach(function (el) { delete el.dataset.blink; });
+      }, 130);
+      blink();
+    }, 3800 + Math.random() * 4200);
+  }
+
+  // The eyes follow the pointer or the words. Only an event moves them; there is no timer.
+  var looking = false;
+
+  function lookAt(x, y) {
+    if (looking || reduced()) {
+      return;
+    }
+    looking = true;
+    requestAnimationFrame(function () {
+      looking = false;
+      live().forEach(function (el) {
+        var box = el.getBoundingClientRect();
+        if (!box.width) {
+          return;
+        }
+        var dx = x - (box.left + box.width / 2);
+        var dy = y - (box.top + box.height / 2);
+        var far = Math.max(Math.hypot(dx, dy), 1);
+        var pull = Math.min(far / 220, 1);
+        el.style.setProperty("--look-x", (dx / far * pull * 3).toFixed(2) + "px");
+        el.style.setProperty("--look-y", (dy / far * pull * 2.4).toFixed(2) + "px");
+      });
+    });
+  }
+  document.addEventListener("pointermove", function (event) { lookAt(event.clientX, event.clientY); }, { passive: true });
+
   function pauseCheck() {
     cancelSpeech();
     resumeSpeech();
     tick();
+    blink();
   }
   window.addEventListener("blur", function () { away = true; pauseCheck(); });
   window.addEventListener("focus", function () { away = document.hidden; pauseCheck(); });
@@ -188,5 +249,6 @@
     motionQuery.addEventListener("change", pauseCheck);
   }
 
-  window.ZoroMark = { mountAll: mountAll, setState: setState, setLevel: setLevel, speak: speak, states: STATES };
+  blink();
+  window.ZoroMark = { mountAll: mountAll, lookAt: lookAt, setState: setState, setLevel: setLevel, speak: speak, states: STATES };
 })();

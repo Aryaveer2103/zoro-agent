@@ -50,6 +50,7 @@ class SpeechToText(Protocol):
 
     def transcribe(self, pcm: bytes, *, partial: bool) -> Transcript: ...
     def trailing_silence(self, pcm: bytes) -> float | None: ...
+    def speech_s(self, pcm: bytes) -> float: ...
 
 
 class WakeDetector(Protocol):
@@ -270,16 +271,75 @@ class WhisperEngine:
         return Transcript(text, certain, "en", (time.perf_counter() - start) * 1000)
 
     def trailing_silence(self, pcm: bytes) -> float | None:
-        """Seconds since the last speech in pcm (Silero VAD), or None if no speech yet."""
-        from faster_whisper.vad import VadOptions, get_speech_timestamps
+        return trailing_silence(pcm)
 
-        audio = _floats(pcm)
-        spans = get_speech_timestamps(
-            audio, VadOptions(min_silence_duration_ms=300, speech_pad_ms=0)
+    def speech_s(self, pcm: bytes) -> float:
+        return speech_s(pcm)
+
+
+def _spans(audio: Any) -> list[dict[str, int]]:
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    options = VadOptions(min_silence_duration_ms=300, speech_pad_ms=0)
+    return list(get_speech_timestamps(audio, options))
+
+
+def trailing_silence(pcm: bytes) -> float | None:
+    """Seconds since the last speech in pcm (Silero VAD), or None if no speech yet."""
+    audio = _floats(pcm)
+    spans = _spans(audio)
+    return float(len(audio) - spans[-1]["end"]) / SAMPLE_RATE if spans else None
+
+
+def speech_s(pcm: bytes) -> float:
+    """Seconds of speech in pcm (Silero VAD)."""
+    return sum(s["end"] - s["start"] for s in _spans(_floats(pcm))) / SAMPLE_RATE
+
+
+class ParakeetEngine:
+    """Parakeet TDT 0.6B v3 in Moondream's "Ultra" training, 8-bit, on the CPU (D229). It hears 25
+    European languages by itself, and one second of speech takes about 0.08 s."""
+
+    follows = True  # Fast enough on every computer to write along (D229).
+    # Of 116 recorded commands 14 were heard wrongly; this shows 8 of them for a check first, and
+    # only 4 of the 102 right ones.
+    doubt = -0.08
+
+    def __init__(self, folder: Path, language: str = "auto"):
+        import numpy as np
+        import onnx_asr
+        import onnxruntime as ort
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = min(6, os.cpu_count() or 1)  # 8 was 5 % faster than 6.
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self._model = onnx_asr.load_model(
+            "nemo-conformer-tdt",
+            folder,
+            quantization="int8",
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
+        ).with_timestamps()
+        self.device, self.language = "cpu", language
+        self.problem: str | None = None
+        self._model.recognize(np.zeros(SAMPLE_RATE, dtype=np.float32))  # The first one is slow.
+
+    def transcribe(self, pcm: bytes, *, partial: bool) -> Transcript:
+        start = time.perf_counter()
+        result = self._model.recognize(_floats(pcm))
+        certain = result.logprobs or [0.0]
+        return Transcript(
+            " ".join(result.text.split()),
+            float(sum(certain) / len(certain)),
+            "en" if self.language == "en" else "",
+            (time.perf_counter() - start) * 1000,
         )
-        if not spans:
-            return None
-        return float(len(audio) - spans[-1]["end"]) / SAMPLE_RATE
+
+    def trailing_silence(self, pcm: bytes) -> float | None:
+        return trailing_silence(pcm)
+
+    def speech_s(self, pcm: bytes) -> float:
+        return speech_s(pcm)
 
 
 class KokoroEngine:

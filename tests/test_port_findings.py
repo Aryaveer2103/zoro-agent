@@ -254,6 +254,14 @@ def _run_g5(monkeypatch, capsys, results):
     return stop.value.code, capsys.readouterr().out.splitlines()
 
 
+def test_a_refused_store_says_why_and_other_errors_only_their_names():
+    from zoro.shell.app import _why
+    from zoro.storage import FormatRefused
+
+    assert "is a link" in _why(FormatRefused("A store path is a link; the file was left untouched"))
+    assert _why(RuntimeError("sk-secret")) == "RuntimeError"
+
+
 def test_g5_a_reports_skipped_when_a_desktop_item_ran_no_test(monkeypatch, capsys):
     code, lines = _run_g5(
         monkeypatch,

@@ -24,7 +24,7 @@
   var muted = false;
   var wakeOn = false;
   var mode = "chat";
-  var companion = { name: "Zoro", accent: "amber", style: "friendly", language: "en", theme: "system", onboarded: true };
+  var companion = { name: "Zoro", palette: "zoro", scene: "none", style: "friendly", language: "en", theme: "system", onboarded: true };
   var turns = [];
   var current = null;
   var resultSignature = "";
@@ -175,6 +175,7 @@
     showCard(view.approval);
     showVoice(view.voice);
     showTakeOver();
+    renderOffer();
     showChat();
     showSide();
     showToast(view.toast);
@@ -236,15 +237,29 @@
     document.documentElement.dataset.scheme = dark ? "dark" : "light";
   }
   if (schemeQuery && schemeQuery.addEventListener) {
-    schemeQuery.addEventListener("change", applyScheme);
+    schemeQuery.addEventListener("change", function () { applyCompanion(companion); });
   }
 
   function applyCompanion(next) {
     companion = next;
-    document.documentElement.dataset.accent = next.accent;
+    var root = document.documentElement;
+    // The computed schemes lie over the basic one, so there is always a complete set of colours.
+    root.dataset.palette = next.palette === "own" || next.palette === "desktop" ? "zoro" : next.palette || "zoro";
+    root.dataset.font = next.font || "zoro";
+    root.style.setProperty("--zoom", String((next.text_size || 100) / 100));
     applyScheme();
+    window.ZoroLooks.colours(view.look && view.look.colours);
+    window.ZoroScene.update(next, (view.look || {}).background);
+    greet();
     el("companion-name").textContent = next.name;
     document.title = next.name;
+  }
+
+  // A plain hello by the clock, with the person's name only when they gave one in Settings.
+  function greet() {
+    var hour = new Date().getHours();
+    var part = hour < 5 ? "Still up" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+    el("greeting").textContent = part + (companion.person ? ", " + companion.person : "") + (hour < 5 ? "?" : "");
   }
 
   function asking() {
@@ -295,6 +310,10 @@
     window.ZoroMark.setLevel(voice.mic === "listening" ? voice.level || 0 : 0);
     window.ZoroMark.speak(voice.speaking ? voice.speech : null);
     el("app").toggleAttribute("data-live", running || asking() || takeOver === "active");
+    el("app").toggleAttribute("data-home", mode === "chat" && !turns.length && !asking() && !running);
+    window.ZoroScene.place(el("app").hasAttribute("data-home"));
+    window.ZoroScene.busy(running);
+    showSideWhenUseful();
     clear(el("state-text")).appendChild(document.createTextNode(words));
     clearTimeout(markTimer); // "Done" ends by itself, not only on the next view.
     markTimer = !running && now < transientUntil ? setTimeout(showState, transientUntil - now) : null;
@@ -329,7 +348,7 @@
         panel.hidden = true;
       }
     });
-    el("app").toggleAttribute("data-place", next !== "chat");
+    showState();
     el("dock").hidden = next !== "chat" && !asking();
     if (next === "chat") {
       el("command").focus();
@@ -364,9 +383,9 @@
   // ---------------------------------------------------------------- Nothing said yet
 
   var SUGGESTIONS = [
-    { text: "What can you do on this computer?", note: "just an answer" },
-    { text: "Find the opening hours of the British Museum", note: "reads the web" },
-    { text: "Sort my Downloads folder by file type", note: "asks for the folder, then asks before moving" },
+    { name: "Tidy my downloads", text: "Sort my Downloads folder by file type", note: "asks for the folder, then asks before moving", icon: "M3 6.500A1.5 1.5 0 0 1 4.5 5H8l1.8 2h5.700A1.5 1.5 0 0 1 17 8.500v6a1.5 1.5 0 0 1-1.5 1.500h-11A1.5 1.5 0 0 1 3 14.500z" },
+    { name: "Look something up", text: "Find the opening hours of the British Museum", note: "reads the web", icon: "M9 3.500a5.5 5.5 0 1 0 .01 0zM13 13l4 4" },
+    { name: "Show me around", text: "What can you do on this computer?", note: "just an answer", icon: "M10 3l1.7 4.600L16.5 9.300l-4.8 1.700L10 15.700l-1.7-4.700L3.5 9.300l4.8-1.700z" },
   ];
 
   // Persona may mention only what is really stored, usable and in scope (PERSONA.md rule 4);
@@ -398,18 +417,51 @@
     });
   }
 
+  function icon(path) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("viewBox", "0 0 20 20");
+    svg.setAttribute("aria-hidden", "true");
+    var line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    line.setAttribute("d", path);
+    svg.appendChild(line);
+    return svg;
+  }
+
   function renderSuggestions() {
     var box = clear(el("suggestions"));
     SUGGESTIONS.forEach(function (item) {
       box.appendChild(
         h("li", {}, [
-          h("button", { class: "start", type: "button", on: { click: function () { fillComposer(item.text); } } }, [
-            h("span", { text: item.text }),
+          h("button", { class: "start", type: "button", title: item.text, on: { click: function () { fillComposer(item.text); } } }, [
+            icon(item.icon),
+            h("span", { text: item.name }),
             h("small", { text: item.note }),
           ]),
         ])
       );
     });
+  }
+
+  // D231: offered once, on the empty start screen. Zoro stays there only after a yes.
+  function renderOffer() {
+    var box = el("offer");
+    var show = !!(view.pet && view.pet.available) && companion.widget === "ask";
+    if (box.hidden !== show) {
+      return; // Already as it should be.
+    }
+    clear(box).hidden = !show;
+    if (!show) {
+      return;
+    }
+    var answer = function (text, value, look) {
+      return h("button", { class: look, type: "button", text: text, on: { click: function () { call("settings", { widget: value }); } } });
+    };
+    box.appendChild(h("div", {}, [
+      h("strong", { text: "Shall I stay on your desktop too?" }),
+      h("p", { class: "help", text: "Click me there, say what to do in the window in front, and leave the rest to me." }),
+    ]));
+    box.appendChild(h("div", { class: "task-controls" }, [answer("Yes, stay", "on", "primary"), answer("Not now", "off", "icon-button")]));
   }
 
   // ---------------------------------------------------------------- The conversation
@@ -1061,9 +1113,36 @@
   }
 
   function toggleSide() {
-    var open = el("app").toggleAttribute("data-side");
-    el("side-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+    sideChoice = el("app").hasAttribute("data-side") && el("app").dataset.side !== "auto" ? "closed" : "open";
+    if (el("app").dataset.side === "auto" && window.innerWidth > 980) {
+      sideChoice = "closed"; // It opened by itself; the person closes it.
+    }
+    showSideWhenUseful();
   }
+
+  // The side opens by itself while Zoro works or has a receipt to show, in a window with room for it.
+  // The person's own choice holds until the next task.
+  var sideChoice = "";
+  var sideTask = "";
+
+  function showSideWhenUseful() {
+    var task = view.task ? view.task.id : "";
+    if (task && task !== sideTask) {
+      sideTask = task;
+      sideChoice = sideChoice === "open" ? "open" : "";
+    }
+    var useful = mode === "chat" && (running || !!(view.result && view.result.receipt && turns.length));
+    var next = sideChoice === "open" ? "open" : sideChoice !== "closed" && useful ? "auto" : "";
+    var app = el("app");
+    if (next) {
+      app.dataset.side = next;
+    } else {
+      delete app.dataset.side;
+    }
+    var seen = next === "open" || (next === "auto" && window.innerWidth > 980);
+    el("side-toggle").setAttribute("aria-expanded", seen ? "true" : "false");
+  }
+  window.addEventListener("resize", showSideWhenUseful);
 
   function leaveQuickBar() {
     if (window.innerHeight <= 260) {
@@ -1267,7 +1346,7 @@
   function autosize() {
     var input = el("command");
     input.style.height = "auto";
-    input.style.height = Math.min(input.scrollHeight, 180) + "px";
+    input.style.height = Math.min(input.scrollHeight, 200) + "px";
   }
 
   function fillComposer(text) {
@@ -1423,8 +1502,8 @@
       heardId = id;
     } else if (heard && id > heardId) {
       heardId = id;
-      if (onboardingOpen) {
-        return; // Setup never sends speech.
+      if (onboardingOpen || heard.elsewhere) {
+        return; // Setup never sends speech, and the widget sends its own.
       }
       take(heard);
     }
@@ -1432,6 +1511,10 @@
 
   function talkHint() {
     var key = (view.hotkeys && view.hotkeys.talk) || "";
+    var set = view.hotkeys && view.hotkeys.voice_key;
+    if (set) {
+      return "Talk (" + set + " anywhere, Ctrl+Space here)";
+    }
     if (view.platform === "linux") {
       return key ? "Talk (Ctrl+Space here, or bind a key to `" + key + "`)" : "Talk (Ctrl+Space)";
     }
@@ -1742,30 +1825,6 @@
   }
 
 
-  var ACCENTS = { amber: "Signal yellow", coral: "Coral", teal: "Teal", violet: "Violet", sky: "Sky blue" };
-
-  function swatches() {
-    return h(
-      "div",
-      { class: "swatches", role: "group", "aria-label": "Colour" },
-      Object.keys(ACCENTS).map(function (accent) {
-        return h("button", {
-          class: "swatch",
-          type: "button",
-          "data-accent": accent,
-          "aria-label": ACCENTS[accent],
-          title: ACCENTS[accent],
-          "aria-pressed": companion.accent === accent ? "true" : "false",
-          on: {
-            click: function () {
-              call("settings", { accent: accent });
-            },
-          },
-        });
-      })
-    );
-  }
-
   function nameField() {
     var input = h("input", { class: "input", id: "set-name", maxlength: "24", value: companion.name, "aria-describedby": "set-name-help" });
     input.addEventListener("change", function () {
@@ -1888,7 +1947,7 @@
   }
 
   function renderSettings() {
-    var signature = JSON.stringify([companion, view.keys, view.restart_needed, view.hotkey_check, view.hotkeys, modelChoices.length, view.models && view.models.engines, view.signing_in, running, view.models && view.models.selected, view.voice && view.voice.available, view.voice && view.voice.muted, view.voice && view.voice.wake, view.powers]);
+    var signature = JSON.stringify([companion, view.look, view.pet, view.keys, view.restart_needed, view.hotkey_check, view.hotkeys, modelChoices.length, view.models && view.models.engines, view.signing_in, running, view.models && view.models.selected, view.voice && view.voice.available, view.voice && view.voice.muted, view.voice && view.voice.wake, view.powers]);
     if (signature === settingsSignature || settingsSignature === "editing") {
       return;
     }
@@ -1906,6 +1965,12 @@
       return h("button", { class: "icon-button", type: "button", text: text, on: { click: run } });
     };
 
+    window.ZoroLooks.render(body, { h: h, call: call, segmented: segmented, field: field, button: button, companion: companion, look: view.look || {} });
+    if (view.pet && (view.pet.available || companion.widget === "on")) {
+      body.appendChild(h("h3", { text: "On your desktop" }));
+      field("Zoro beside your windows", segmentedSwitch(view.pet.on, function (on) { call("settings", { widget: on ? "on" : "off" }); }, "Zoro beside your windows"),
+        "Click it, or press the talk key while this window is hidden, and say what to do in the window in front. \"While I'm away\" lets it work there for up to 30 minutes. Sending, deleting and paying still wait for you. Drag it where you like.");
+    }
     body.appendChild(h("h3", { text: "Model" }));
     body.appendChild(h("p", { class: "help", text: "Zoro thinks with the model you choose. Now: " + ((view.models && view.models.selected) || "none yet") + ". Change it in the message box." }));
     body.appendChild(keysSection());
@@ -1937,9 +2002,7 @@
       });
     }
 
-    body.appendChild(h("h3", { text: "Look and language" }));
-    field("Theme", segmented("theme", ["system", "light", "dark"], companion.theme, ["Match the system", "Light", "Dark"]));
-    field("Signal colour", swatches(), "Shown only while Zoro works or needs you.");
+    body.appendChild(h("h3", { text: "How Zoro talks" }));
     field("Tone", segmented("style", ["friendly", "calm", "professional"], companion.style, ["Friendly", "Calm", "Professional"]));
     field("Language", segmented("language", ["en", "hi-en"], companion.language, ["English", "Hindi-English"]));
     body.appendChild(nameField());
@@ -1947,9 +2010,12 @@
     body.appendChild(h("h3", { text: "Keys" }));
     var hotkeys = view.hotkeys || {};
     if (view.platform === "linux") {
-      body.appendChild(h("p", { class: "help", text: "Bind these commands to keys in your desktop's settings:" }));
-      [["The small bar", "zoro-shell --quick"], ["The window", "zoro-shell --toggle"], ["Talk", "zoro-shell --voice"], ["Stop everything", "zoro-shell --stop"]].forEach(function (row) {
-        body.appendChild(h("div", { class: "keyrow" }, [h("span", { class: "name", text: row[0] }), h("span", { class: "mono", text: row[1] })]));
+      var words = [["Talk", "voice"], ["The window", "toggle"], ["The small bar", "quick"], ["Stop everything", "stop"]];
+      var own = words.some(function (row) { return hotkeys[row[1] + "_key"]; });
+      body.appendChild(h("p", { class: "help", text: own ? "These keys work everywhere while Zoro runs. Press the talk key again when you have finished." : "Bind these commands to keys in your desktop's settings:" }));
+      words.forEach(function (row) {
+        var key = hotkeys[row[1] + "_key"] || "zoro-shell --" + row[1];
+        body.appendChild(h("div", { class: "keyrow" }, [h("span", { class: "name", text: row[0] }), h("span", { class: "mono", text: key })]));
       });
     } else {
       body.appendChild(hotkeyField("hotkey", "Open Zoro", hotkeys.main));
@@ -2049,7 +2115,7 @@
       lead: "",
       body: function () {
         return h("ol", { class: "rules" }, [
-          ["It asks first.", "Before a file, a page or an app changes, you see exactly what will happen, and you say yes or no. A voice can never say yes."],
+          ["It asks first.", "Before a file, a page or an app changes, you see exactly what will happen, and you say yes or no. A voice can never say yes. Only you can loosen that, for one task at a time."],
           ["You can stop it.", "The Stop button ends a task at once. Take over pauses it and gives you the page or app."],
           ["You can go back.", "File changes can be undone, one by one or all of a task together. What can't be undone is said before."],
         ].map(function (rule) {

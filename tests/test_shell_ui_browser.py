@@ -3,7 +3,10 @@
 import statistics
 
 import pytest
-from ui_harness import COMPANION, base_view, calls, open_page, set_view
+from ui_harness import COMPANION, VOICE, base_view, calls, open_page, set_view
+
+from zoro.persona.settings import Companion
+from zoro.shell import looks
 
 pytestmark = pytest.mark.browser
 
@@ -361,10 +364,12 @@ def test_everything_can_be_reached_by_keyboard(page, size):
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
-@pytest.mark.parametrize("accent", ["amber", "coral", "teal", "violet", "sky"])
-def test_words_have_enough_contrast(page, scheme, accent):
-    companion = dict(COMPANION, theme=scheme, accent=accent)
-    set_view(page, base_view(companion=companion))
+@pytest.mark.parametrize("palette", ["zoro", "ocean", "midnight", "carbon", "own"])
+def test_words_have_enough_contrast(page, scheme, palette):
+    companion = dict(COMPANION, theme=scheme, palette=palette)
+    colours = looks.colours(Companion(palette="own", own_accent="#7f7f7f"), None)
+    look = {"background": "", "colours": colours if palette == "own" else None}
+    set_view(page, base_view(companion=companion, look=look))
     ratios = page.evaluate("""() => {
       const probe = document.createElement('i');
       document.body.appendChild(probe);
@@ -544,3 +549,27 @@ def test_text_for_a_page_is_in_sight_before_details_are_opened(page):
     assert "s1e3" not in seen and "external" not in seen
     page.locator("#card-technical summary").click()
     assert 'textbox "Message" (element s1e3)' in page.locator("#card-facts").inner_text()
+
+
+def test_staying_on_the_desktop_is_offered_once_and_never_taken(page):
+    there = {"available": True, "on": False, "talking": False}
+    view = base_view(pet=there, companion={**COMPANION, "widget": "ask"})
+    set_view(page, view)
+    page.get_by_text("Shall I stay on your desktop too?").wait_for()
+    assert not [c for c in calls(page) if c[0] == "settings"]
+    page.get_by_role("button", name="Yes, stay").click()
+    assert ["settings", {"widget": "on"}] in calls(page)
+    for changed in ({"widget": "on"}, {"widget": "off"}):
+        set_view(page, base_view(pet=there, companion={**COMPANION, **changed}))
+        page.locator("#offer").wait_for(state="hidden")
+    set_view(page, base_view(companion={**COMPANION, "widget": "ask"}))  # No widget here.
+    page.locator("#offer").wait_for(state="hidden")
+
+
+def test_what_was_said_to_the_widget_is_not_the_windows(page):
+    final = {"id": 1, "text": "Open notes", "confident": True, "cut": False}
+    set_view(page, base_view(voice={**VOICE, "final": {**final, "elsewhere": True}}))
+    page.wait_for_timeout(200)
+    set_view(page, base_view(voice={**VOICE, "final": {**final, "id": 2, "elsewhere": True}}))
+    page.wait_for_timeout(300)
+    assert not [c for c in calls(page) if c[0] == "submit"]

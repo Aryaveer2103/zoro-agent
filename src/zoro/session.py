@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Literal
 
@@ -175,6 +176,16 @@ def fit_catalog(config: RuntimeConfig, registry: ToolRegistry) -> RuntimeConfig:
     return config.model_copy(update={"max_input_bytes": max(config.max_input_bytes, ceiling)})
 
 
+def _can_point(wanted: bool) -> bool:
+    """D231: this computer has the parts for work in windows; without them nothing changes."""
+    from zoro import platform
+    from zoro.platform import Feature
+
+    if not wanted or not platform.available(Feature.DESKTOP):
+        return False
+    return platform.current() is platform.System.WINDOWS or find_spec("gi") is not None
+
+
 @asynccontextmanager
 async def open_session(
     config: RuntimeConfig,
@@ -196,6 +207,7 @@ async def open_session(
     provider_factory: Callable[[httpx.AsyncClient], Awaitable[GenerativeModelProvider]]
     | None = None,
     desktop_config: Path | None = None,
+    pointing: bool = False,  # D231: the shell can hand one window over by a click.
     desktop_factory: Callable[[Any], Any] | None = None,
     memory_path: Path | None = None,
     phase8_config: Path | None = None,
@@ -294,16 +306,23 @@ async def open_session(
             mutations = WorkspaceMutations(writer, undo_folder, undo_history=undo_history)
             register_workspace_mutations(registry, mutations)
         desktop = None
-        if desktop_config is not None:
+        if desktop_config is not None or _can_point(pointing):
             # Phase 5: without the operator's allowlist, no desktop tool exists.
             from zoro.desktop.apps import AllowList
             from zoro.desktop.service import DesktopController
             from zoro.desktop.tools import register_desktop_tools
 
-            allow = AllowList.load(desktop_config)
+            allow = AllowList.load(desktop_config) if desktop_config is not None else AllowList(())
             factory = desktop_factory or DesktopController
-            desktop = await stack.enter_async_context(factory(allow))
+            try:
+                desktop = await stack.enter_async_context(factory(allow))
+            except Exception:
+                if desktop_config is not None:
+                    raise
+                desktop = None  # Only the widget would have used it, and it says so itself.
+        if desktop is not None:
             register_desktop_tools(registry, desktop)
+            registry.asleep = lambda name: allow.empty and name.startswith("desktop.")
             if can_see is not None:
                 from zoro.desktop.tools import register_desktop_look
 

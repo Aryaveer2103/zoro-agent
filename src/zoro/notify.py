@@ -20,6 +20,8 @@ class Notice(StrEnum):
     DOWNLOAD_STOPPED = "Your download ended without leaving a file."
     ROUTINE = "A routine ran while you were away. The result is in my window."
     WAITING = "A routine ran while you were away. Something waits for you in my window."
+    NOT_STARTED = "I could not start. Type zoro-shell in a terminal to see why."
+    UPDATE_WAITS = "I am still working on a task. Quit me afterwards and the new version opens."
     STOPPED = "Your task stopped before it was finished."
 
 

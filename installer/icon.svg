@@ -1,7 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Zoro">
-  <rect width="64" height="64" rx="12" fill="#0b0c0e"/>
-  <g fill="none" stroke-width="6.4" stroke-miterlimit="10" transform="translate(8 8)">
-    <path d="M7 10.5H38L28.2 20.4M19.8 27.6L10 37.5H41" stroke="#f3f4f6"/>
+  <defs><linearGradient id="z" gradientUnits="userSpaceOnUse" x1="14" y1="8" x2="40" y2="54">
+    <stop offset="0" stop-color="#f0695f"/><stop offset=".45" stop-color="#e2372b"/><stop offset="1" stop-color="#b3261d"/>
+  </linearGradient></defs>
+  <rect width="64" height="64" rx="15" fill="#1d1a17"/>
+  <path d="M14.5 14.5H49.5L14.5 49.5H49.5" fill="none" stroke="#faf6f2" stroke-width="7.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g transform="translate(16.4 16) scale(0.5)">
+    <path d="M17 11V46L26 37.5 32.6 53 42 49 35.4 34 48 33Z" fill="#1d1a17" stroke="#1d1a17" stroke-width="20" stroke-linejoin="round"/>
+    <path d="M17 11V46L26 37.5 32.6 53 42 49 35.4 34 48 33Z" fill="url(#z)" stroke="url(#z)" stroke-width="7" stroke-linejoin="round"/>
+    <rect x="21.6" y="24" width="5" height="10.6" rx="2.5" fill="#1d1a17"/>
+    <rect x="31" y="24" width="5" height="10.6" rx="2.5" fill="#1d1a17"/>
   </g>
-  <rect x="29" y="29" width="6" height="6" fill="#ffd400"/>
 </svg>

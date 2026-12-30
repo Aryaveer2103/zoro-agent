@@ -335,3 +335,37 @@ def test_a_long_plain_spoken_reply_can_start_before_punctuation_and_keeps_every_
     wait(lambda: len(h.tts.spoken) >= 2)
     assert " ".join(h.tts.spoken) == answer
     h.close()
+
+
+class NoSpeaker(FakeOut):
+    """No device, or one that refuses the sample rate: PortAudio raises when it is opened."""
+
+    def play(self, pcm, rate, on_done):
+        raise RuntimeError("Error opening RawOutputStream: Invalid sample rate")
+
+    def warm(self):
+        self.play(b"", 16_000, lambda: None)
+
+
+def test_without_a_speaker_zoro_still_listens_and_says_why_it_is_silent():
+    h = VoiceHarness(out=NoSpeaker())
+    view = h.view()
+    assert view["available"] and "sound" in view["notice"]
+    h.voice.say("The forecast is sunny.")
+    h.settle()
+    assert not h.view()["speaking"]  # Otherwise "Hello Zoro" would stay muted for ever.
+    h.voice.press()
+    h.mic.speak(1.0)
+    h.voice.release()
+    h.settle()
+    assert h.view()["final"]["text"]
+    h.close()
+
+
+def test_a_speaker_that_goes_away_during_the_session_does_not_stop_the_work():
+    h = VoiceHarness()
+    h.out.play = NoSpeaker().play
+    h.voice.say("The forecast is sunny.")
+    h.settle()
+    assert not h.view()["speaking"] and "voice" in h.kinds()
+    h.close()

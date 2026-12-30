@@ -28,6 +28,7 @@ from zoro.autonomy import requests as autonomy_requests
 from zoro.knights import requests as knights_requests
 from zoro.memory import requests as memory_requests
 from zoro.powers import EXPLAIN
+from zoro.shell import looks
 from zoro.shell.events import EventLog
 from zoro.task.permission import Mode
 
@@ -72,6 +73,8 @@ class Commands(Protocol):
     def memory_decide(self, decision_id: str, yes: bool) -> None: ...
     async def autonomy_request(self, action: str, params: dict[str, Any]) -> dict[str, Any]: ...
     async def knights_request(self, action: str, params: dict[str, Any]) -> dict[str, Any]: ...
+    def look(self, action: str) -> None: ...
+    async def background_part(self, at: int) -> dict[str, Any]: ...
 
 
 def make_bridge(
@@ -226,6 +229,19 @@ def make_bridge(
             return reject("settings: one object of 1 to 12 short plain values expected")
         return call(core.settings, dict(args[0]))
 
+    def look(*args: Any) -> bool:
+        """D230: a background, or a look as a file. Every file is chosen in the system's dialog."""
+        actions = ("picture", "wallpaper", "no_picture", "save", "open")
+        if len(args) != 1 or args[0] not in actions:
+            return reject("look: picture, wallpaper, no_picture, save or open expected")
+        return call(core.look, args[0])
+
+    def background(*args: Any) -> Any:
+        if len(args) != 1 or type(args[0]) is not int or not 0 <= args[0] <= looks.MOST or not ask:
+            reject("background: a position in the file expected")
+            return None
+        return ask(core.background_part, args[0])
+
     def store_key(*args: Any) -> bool:
         # Never include the arguments in a rejection: one of them may be a key.
         if (
@@ -341,5 +357,5 @@ def make_bridge(
     functions += (take_over, resume, hide, quit, mute, quiet, wake_word, select_model)
     functions += (settings, store_key, remove_key, check_hotkey, pick_folder, open_link)
     functions += (save_apps, memory, memory_decide, autonomy, knights, rewind, ask_again)
-    functions += (talk, layout, chatgpt, engine_sign_in, engine_allow, power, job)
+    functions += (talk, layout, chatgpt, engine_sign_in, engine_allow, power, job, look, background)
     return {function.__name__: function for function in functions}

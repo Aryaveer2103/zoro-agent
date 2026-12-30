@@ -27,9 +27,10 @@ def test_only_the_optional_graphics_packages_are_not_free():
     page = (ROOT / "docs/LICENSES.md").read_text(encoding="utf-8")
     closed = re.findall(r"^\| ([a-z0-9-]+) \| .*NVIDIA's own", page, re.M)
     assert sorted(closed) == ["nvidia-cublas-cu12", "nvidia-cuda-nvrtc-cu12", "nvidia-cudnn-cu12"]
-    for font in ("archivo", "jbmono"):
-        assert f"ui/fonts/{font}.woff2" in page
-    assert len(list((ROOT / "src/zoro/shell/ui/fonts").glob("OFL-*.txt"))) == 2
+    assert "ui/fonts/*.woff2" in page
+    for font in ("Hanken Grotesk", "Newsreader", "Geist Mono", "Figtree"):
+        assert font in page
+    assert len(list((ROOT / "src/zoro/shell/ui/fonts").glob("OFL-*.txt"))) == 4
 
 
 def test_the_licence_is_the_gpl_and_the_package_says_so():

@@ -81,6 +81,7 @@ def test_the_bridge_has_the_twenty_old_functions_plus_exactly_two_and_phase_seve
         [*TWENTY, "memory", "memory_decide", "autonomy", "knights", "ask_again", "rewind"]
         + ["talk", "layout", "chatgpt", "power"]  # D165
         + ["engine_sign_in", "engine_allow", "job"]  # D173, D185
+        + ["look", "background"]  # D230
     )
 
 

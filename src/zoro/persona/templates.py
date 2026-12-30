@@ -386,8 +386,8 @@ _ENTRIES: dict[str, _Entry] = {
     ),
     "desktop.steps": _Entry(
         {"steps": int, "window": str},
-        "do {steps} steps in {window}",
-        "{window} mein {steps} steps karna",
+        "work in {window} (steps: {steps})",
+        "{window} mein kaam karna (steps: {steps})",
         lambda pending, view: {
             "steps": int(_field(view, pending, "Steps")),
             "window": _field(view, pending, "Window"),

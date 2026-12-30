@@ -125,7 +125,47 @@ WAKE_FILES = (
         422309,
     ),
 )
-FILES: tuple[ModelFile, ...] = WHISPER_FILES + KOKORO_FILES + WAKE_FILES
+# D229: moondream/parakeet-ultra (CC BY 4.0; NVIDIA's parakeet-tdt-0.6b-v3, trained further), in the
+# ONNX form of Olicorne, pinned to one commit. The hashes of the three .onnx files are Hugging
+# Face's LFS SHA-256 for that commit; the two texts were hashed on 30 Dec 2026.
+PARAKEET_DIR = "parakeet-ultra"
+PARAKEET_REVISION = "1024c48eabd5238be40858ec784ddd2c67ab0a5a"
+_PARAKEET = (
+    "https://huggingface.co/Olicorne/parakeet-tdt-0.6b-v3-ultra-onnx/resolve/" + PARAKEET_REVISION
+)
+PARAKEET_FILES = (
+    ModelFile(
+        f"{PARAKEET_DIR}/config.json",
+        f"{_PARAKEET}/config.json",
+        "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466",
+        97,
+    ),
+    ModelFile(
+        f"{PARAKEET_DIR}/vocab.txt",
+        f"{_PARAKEET}/vocab.txt",
+        "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+        93939,
+    ),
+    ModelFile(
+        f"{PARAKEET_DIR}/nemo128.onnx",
+        f"{_PARAKEET}/nemo128.onnx",
+        "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
+        139764,
+    ),
+    ModelFile(
+        f"{PARAKEET_DIR}/decoder_joint-model.int8.onnx",
+        f"{_PARAKEET}/int8/decoder_joint-model.int8.onnx",
+        "667ffde2242a560923cba6bc7f69ef03d736f8a36ca9588f2e6f9fa818cf2fc1",
+        18203490,
+    ),
+    ModelFile(
+        f"{PARAKEET_DIR}/encoder-model.int8.onnx",
+        f"{_PARAKEET}/int8/encoder-model.int8.onnx",
+        "714047d70be4b612dce02e0ab2f9e0d6552f78adc421f408d154070796bc2dcf",
+        649431593,
+    ),
+)
+FILES: tuple[ModelFile, ...] = PARAKEET_FILES + KOKORO_FILES + WAKE_FILES
 
 # D120.2, D163: the smaller English model, for the CPU; installed when there is no NVIDIA card.
 # Systran's faster-whisper conversion of Whisper small.en (MIT), pinned to one commit. model.bin's
@@ -164,16 +204,13 @@ CPU_SMALL_OPTION = "--cpu-small"
 LARGE_OPTION = "--large"
 
 
-def wanted(options: Iterable[str], *, nvidia: bool, english: bool) -> tuple[ModelFile, ...]:
-    """What setup downloads (D163): about 700 MB, or 1.8 GB with an NVIDIA card or for languages
-    other than English."""
-    large = nvidia or not english or LARGE_OPTION in options
-    small = not large or CPU_SMALL_OPTION in options
+def wanted(options: Iterable[str]) -> tuple[ModelFile, ...]:
+    """What setup downloads (D229): 870 MB, the same on every computer. `--large` adds Whisper for
+    languages outside Parakeet's 25, `--cpu-small` its small English model."""
     return (
-        (WHISPER_FILES if large else ())
-        + (SMALL_EN_FILES if small else ())
-        + KOKORO_FILES
-        + WAKE_FILES
+        FILES
+        + (WHISPER_FILES if LARGE_OPTION in options else ())
+        + (SMALL_EN_FILES if CPU_SMALL_OPTION in options else ())
     )
 
 
@@ -265,13 +302,9 @@ def main() -> None:
     if set(options) - {CPU_SMALL_OPTION, LARGE_OPTION}:
         print(f"usage: {SETUP_COMMAND} [{CPU_SMALL_OPTION}] [{LARGE_OPTION}]", file=sys.stderr)
         raise SystemExit(2)
-    from zoro.voice import engines, settings
-
     try:
-        root = model_root()
-        english = settings.load(settings.settings_path(root)).language == "en"
-        files = wanted(options, nvidia=engines.cuda_problem() is None, english=english)
-    except (ModelRefused, settings.SettingsRefused) as exc:
+        root, files = model_root(), wanted(options)
+    except ModelRefused as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(1) from exc
     timeout = httpx.Timeout(30.0, read=120.0)

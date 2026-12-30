@@ -10,14 +10,14 @@ from zoro.storage import FormatRefused, read_document, write_document
 FILE_NAME = "voice.json"
 # Until zoro-voice-eval measures the owner's recordings (M5), a decode whose average
 # log-probability is below this is read back and never auto-submitted (D32).
-DEFAULT_READBACK_LOGPROB = -0.5
+READBACK_LOGPROB = -0.5
 
 
 class VoiceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     language: Literal["en", "auto"] = "en"
-    readback_logprob: float = Field(default=DEFAULT_READBACK_LOGPROB, ge=-5.0, le=0.0)
+    readback_logprob: float | None = Field(default=None, ge=-5.0, le=0.0)  # None: the engine's.
     wake_sensitivity: float = Field(default=0.5, ge=0.05, le=0.95)
     voice: str = Field(default="af_heart", pattern=r"^[a-z]{2}_[a-z]{1,20}$")
     speed: float = Field(default=1.0, ge=0.5, le=2.0)

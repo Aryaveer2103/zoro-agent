@@ -27,6 +27,11 @@ _PACKAGES = {
     "bubblewrap": ("bubblewrap",) * 3,
     "at-spi": ("at-spi2-core", "at-spi2-core", "at-spi2-core gir1.2-atspi-2.0"),
     "portaudio": ("portaudio", "portaudio", "libportaudio2"),
+    "widget": (
+        "gtk4-layer-shell",
+        "gtk4-layer-shell",
+        "gir1.2-gtk4layershell-1.0",  # From Debian 13 and Ubuntu 26.04 on.
+    ),
     "webkit": ("gtk3 webkit2gtk-4.1", "gtk3 webkit2gtk4.1", "gir1.2-gtk-3.0 gir1.2-webkit2-4.1"),
 }
 
@@ -138,7 +143,7 @@ async def model(name: str | None = None) -> list[Finding]:
 
 
 def _voice() -> list[Finding]:
-    from zoro.voice import engines, models, settings
+    from zoro.voice import models, settings
 
     if not platform.available(Feature.VOICE):
         return [Finding("Voice", "off", "not built for this system")]
@@ -150,12 +155,10 @@ def _voice() -> list[Finding]:
         return [Finding("Voice", "fix", "PortAudio is missing", package("portaudio"))]
     try:
         root = models.model_root()
-        chosen = settings.load(settings.settings_path(root))
+        settings.load(settings.settings_path(root))
     except (models.ModelRefused, settings.SettingsRefused) as exc:
         return [Finding("Voice", "fix", str(exc), "Move that file away; Zoro then starts fresh")]
-    files = models.wanted(
-        (), nvidia=engines.cuda_problem() is None, english=chosen.language == "en"
-    )
+    files = models.wanted(())
     found = []
     if models.problems(root, files, deep=False):
         found.append(_command("Voice", "its files are not downloaded yet", models.SETUP_COMMAND))
@@ -255,7 +258,13 @@ def _desktop() -> list[Finding]:
     for app, command in hiding(backend):
         words = f"{app} is open and hides its controls"
         found.append(Finding("Desktop", "fix", words, f"Close it, then open it with: {command}"))
-    return found or [_good("Desktop", f"{len(windows)} open windows can be read")]
+    found = found or [_good("Desktop", f"{len(windows)} open windows can be read")]
+    from zoro.shell.pet_panel import possible
+
+    if not possible():  # D231
+        words = "Zoro beside your windows needs one more package"
+        found.append(Finding("Desktop", "fix", words, package("widget")))
+    return found
 
 
 def _switched_on() -> bool | None:

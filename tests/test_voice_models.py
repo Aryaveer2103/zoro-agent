@@ -38,8 +38,12 @@ def test_every_model_file_has_a_pinned_sha256_size_and_official_https_source():
         assert "/" in f.path and ".." not in f.path.split("/") and not f.path.startswith("/")
 
 
-def test_whisper_source_pins_a_revision_not_a_branch():
-    whisper = [f for f in FILES if f.path.startswith(models.WHISPER_DIR + "/")]
+def test_speech_model_sources_pin_a_revision_not_a_branch():
+    assert set(models.PARAKEET_FILES) <= set(FILES)
+    for f in models.PARAKEET_FILES:
+        assert f"/resolve/{models.PARAKEET_REVISION}/" in f.url
+        assert f.path.startswith(models.PARAKEET_DIR + "/") and len(f.sha256) == 64
+    whisper = models.WHISPER_FILES
     assert {f.path.rsplit("/", 1)[1] for f in whisper} >= {"model.bin", "config.json"}
     for f in whisper:
         assert (

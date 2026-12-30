@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "zoro-agent"
-version = "1.0.0a8"
+version = "1.0.0a9"
 description = "A computer assistant that asks before it changes anything, shows its work and can undo it"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -35,6 +35,8 @@ dependencies = [
     "sounddevice>=0.5.6,<0.6; sys_platform == 'win32'",
     # D127 L3: the same voice engines on Linux (PortAudio reaches PipeWire).
     "faster-whisper>=1.2.1,<2; sys_platform == 'linux'",
+    # D229: runs the Parakeet speech model with ONNX Runtime, which the two engines above need anyway.
+    "onnx-asr>=0.13,<0.14; sys_platform == 'win32' or sys_platform == 'linux'",
     "kokoro-onnx>=0.6.1,<0.7; sys_platform == 'linux' and python_version < '3.14'",
     "sounddevice>=0.5.6,<0.6; sys_platform == 'linux'",
     # Phase 5 desktop (D53): UI Automation COM client; imported only on the zoro-uia thread.

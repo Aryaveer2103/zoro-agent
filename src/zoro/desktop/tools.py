@@ -4,13 +4,14 @@ asks under the unchanged policy (D10) and binds its approval display at prepare 
 import json
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from zoro.contracts import Model, Picture
 from zoro.desktop.backend import DesktopError
+from zoro.desktop.hand import is_final
 from zoro.desktop.keys import KeyError_, parse_keys
 from zoro.desktop.service import (
     FINANCIAL,
@@ -192,7 +193,7 @@ class _DesktopTool:
 
 
 def _element_display(
-    binding: ElementBinding, detail: tuple[str, str], text: str | None
+    binding: ElementBinding, detail: tuple[str, str], text: str | None, final: bool = True
 ) -> ApprovalDisplay:
     return ApprovalDisplay(
         fields=(
@@ -203,7 +204,13 @@ def _element_display(
         ),
         consequence="Acts on this control in that app; it may change data there or beyond.",
         details=whole(text) if text is not None else (),
+        touches=(binding.pid, final),
     )
+
+
+def _final(binding: ElementBinding, action: str, value: object) -> bool:
+    height = binding.rect[3] - binding.rect[1]
+    return is_final(action, binding.name, value, role=binding.role, height=height)
 
 
 def _value(args: MouseArgs, desktop: DesktopController) -> Value:
@@ -270,7 +277,8 @@ def register_desktop_tools(registry: ToolRegistry, desktop: DesktopController) -
             elif isinstance(args, ExpandArgs):
                 value = args.expand
                 detail = ("Action", "expand" if args.expand else "collapse")
-            shown = _element_display(binding, detail, value if isinstance(value, str) else None)
+            text = value if isinstance(value, str) else None
+            shown = _element_display(binding, detail, text, _final(binding, action, value))
             return (lambda: desktop.act(binding, action, value)), shown
 
         return build
@@ -281,6 +289,7 @@ def register_desktop_tools(registry: ToolRegistry, desktop: DesktopController) -
         display = ApprovalDisplay(
             fields=(("Window", binding.shown), ("Action", "focus")),
             consequence="Brings this window to the front.",
+            touches=(binding.pid, False),
         )
         return (lambda: desktop.focus(binding)), display
 
@@ -306,7 +315,7 @@ def register_desktop_tools(registry: ToolRegistry, desktop: DesktopController) -
         detail = ("Action", _mouse_words(binding, args.action, value))
         return (
             lambda: desktop.act(binding, args.action, value),
-            _element_display(binding, detail, None),
+            _element_display(binding, detail, None, _final(binding, args.action, None)),
         )
 
     def steps(args: BaseModel) -> tuple[Callable[[], Awaitable[BaseModel]], ApprovalDisplay]:
@@ -329,6 +338,10 @@ def register_desktop_tools(registry: ToolRegistry, desktop: DesktopController) -
             consequence="Does exactly these steps in that app, one after another; it may change "
             "data there or beyond.",
             details=whole(text),
+            touches=(
+                plan[0].binding.pid,
+                any(_final(step.binding, step.action, step.value) for step in plan),
+            ),
         )
         return (lambda: desktop.steps(plan)), display
 
@@ -542,11 +555,14 @@ def register_desktop_look(
         assert isinstance(args, LookArgs)
         seeing()
         receiver = goes_to()
+        hand = desktop.hand
+        handed = hand is not None and args.window_id == hand.window_id
 
         async def run() -> LookResult:
             if goes_to() != receiver:  # Another model was chosen while the card was open.
                 raise DesktopError("vision_unsupported", "The model changed; look again")
-            told.add(receiver)
+            if not handed:  # A handed window is no yes for all the others.
+                told.add(receiver)
             picture, width, height, title = await desktop.look(args.window_id)
             return LookResult(
                 seen="The window is attached as a picture to this message. "
@@ -557,7 +573,10 @@ def register_desktop_look(
                 picture=picture,
             )
 
-        return run, consent(receiver)
+        shown = consent(receiver)
+        if handed and hand is not None:
+            shown = replace(shown, touches=(hand.pid, False))
+        return run, shown
 
     def zoom(args: BaseModel) -> tuple[Callable[[], Awaitable[BaseModel]], ApprovalDisplay]:
         assert isinstance(args, ZoomArgs)

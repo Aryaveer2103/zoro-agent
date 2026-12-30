@@ -104,6 +104,7 @@ class FakeStt:
         self.partial_text = partial_text
         self.finals, self.partials = [], []
         self.silence = None  # trailing_silence() result
+        self.speech = 1.0
 
     def transcribe(self, pcm, *, partial):
         (self.partials if partial else self.finals).append(pcm)
@@ -111,6 +112,9 @@ class FakeStt:
             time.sleep(self.delay)
         text = self.text if not partial else (self.partial_text or self.text)
         return Transcript(text, self.logprob, "en", self.delay * 1000)
+
+    def speech_s(self, pcm):
+        return self.speech
 
     def trailing_silence(self, pcm):
         return self.silence(pcm) if callable(self.silence) else self.silence

@@ -18,6 +18,7 @@ def harness(tmp_path):
     h.session.desktop = SimpleNamespace(
         allow=SimpleNamespace(names=lambda: ("firefox",), entry=lambda name: app),
         point=lambda call: SimpleNamespace(close=lambda: None),
+        take_back=lambda: None,
     )
     return h
 

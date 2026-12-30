@@ -37,6 +37,15 @@ def input_bytes(request: GenerationRequest) -> int:
     return len(content.encode("utf-8")) + PICTURE_BYTES * len(request.pictures)
 
 
+# D231, fixed words: what a task that began at a window means.
+POINTED = "The person pointed at the window that was read first; 'this' and 'here' mean it."
+AWAY = (
+    " They have left the computer to you for a while: finish the whole job in that window, look at "
+    "the result, and end with what you did and what is left. Steps that send, delete, pay, close "
+    "or sign in wait for them, so do everything else first."
+)
+
+
 def build_request(
     state: AgentState,
     *,
@@ -66,6 +75,8 @@ def build_request(
         "available_evidence_call_ids": evidence_ids,
         "finish_feedback": feedback,
     }
+    if state.window is not None:
+        context["setting"] = POINTED + (AWAY if state.away else "")
     if final_turn is not None:
         context["final_turn"] = dict(final_turn)
     if output_feedback is not None:

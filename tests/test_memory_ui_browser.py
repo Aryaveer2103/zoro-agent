@@ -545,6 +545,7 @@ def test_the_home_screen_lists_only_what_the_view_says_and_links_to_the_source(p
     ]
     quiet = {"on": True, "problem": None, "decision": None, "remembered": remembered}
     set_view(page, base_view(memory=quiet))
+    page.click("#side-toggle")  # The start screen keeps it out of the way.
     assert page.locator("#remembered-panel").is_visible()
     assert "I like <b>blue</b>" in page.locator("#remembered-list").inner_text()
     assert page.locator("#remembered-list b").count() == 0

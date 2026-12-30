@@ -1,5 +1,80 @@
 # Architectural decisions
 
+## 2026-12-30: D231 Zoro on the desktop, and "do it while I'm away"
+
+The owner wants to point at what is on the screen, say what should happen to it, and leave. The companion is a small process of its own (GTK 4, layer
+shell): one process cannot have GTK 3 for the window and GTK 4 as well. It gets no key and no token, reads one JSON line per change, answers with one
+line per click, and can approve nothing: a question opens the window.
+
+A click names the window in front. That click, and only it, hands the window over: `Hand` holds its id, process and title, and the desktop tools may use this one app until the
+task ends. "Start, ask me" asks as always. "Do it while I'm away" is a new permission for one task: ordinary steps in this one app need no
+question for at most 30 minutes (its dialogs are windows of their own). Every step says itself whether it touches that app and whether it is final. Sending, deleting,
+paying, signing in, closing, printing, agreeing, an unnamed button and a name in a script Zoro does not know all still ask.
+Browsers, terminals, mail, chat, file managers and programs that run other programs never get this mode, because one ordinary step there can reach
+anything. The rule reads names, so it can miss a button whose harmless word does something final; undo covers files only. The guide says so.
+
+Heard words start by themselves after three seconds only when the recognition was sure, only in the asking mode, and typing stops the countdown.
+On Sway the companion keeps the keyboard while its bubble is open, since Sway gives it back to the app below at each change of size and the words
+went into the person's document. Tests: the real shell, companion, mouse and app with a made-up model, on Sway and Hyprland (`tests/test_pet_linux.py`).
+
+## 2026-12-30: D230 A window that invites, and looks as each person likes
+
+The owner found the window boxy, the small grey text amateurish, and had no wish to work in it. The start screen is now one friendly question and one large
+message box; everything else appears when it is needed. Text is Hanken Grotesk with Newsreader for the greeting, chosen from pictures of the real window at 150 percent; small text
+is larger and darker. The character of the film is the mark: it shows the state, blinks, and does nothing else at rest.
+
+Ten colour schemes, an own one from two colours, or the colours of the desktop. All are computed in OKLCH from a hue, so each text pair reaches 4.5:1 by
+construction; `tests/test_contrast.py` checks them. Five moving backgrounds, or an own picture or clip with its own dimming and blur. A look can be saved as a file and
+given away; it holds checked values, never code. A moving background costs 5 to 8 percent of one core on the laptop of the owner, and nothing when the window is not in front.
+
+## 2026-12-30: D229 Parakeet Ultra listens, and a pause is not the end
+
+Seven recognisers were measured on the laptop with the same 77 difficult clips (short forms, pauses inside a sentence, filler words, a television behind the
+voice, 23 noises) and with real recordings. Word errors in percent, after Zoro's own tidying:
+
+| | Commands | Short forms | Pauses | Fillers | Television | Real speech | Noise taken for words | ms per command |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Parakeet Ultra, 8 bit, processor** | 1.9 | 4.2 | 2.1 | 6.7 | 0 | 8.8 | 1 of 23 | 503 |
+| Fluid Speech Pro | 1.7 | 4.2 | 1.0 | 1.7 | 2.9 | 8.3 | 1 of 23 | 912 |
+| Fluid Speech Pro, clean | 1.3 | 2.1 | 1.0 | 3.3 | 0 | 9.9 | 1 of 23 | 849 |
+| Cohere Transcribe 2.0 nano | 0.9 | 0 | 1.5 | 1.7 | 23.5 | 8.1 | 1 of 23 | 492 |
+| Qwen3-ASR 0.6B | 1.3 | 5.2 | 6.6 | 13.3 | 23.5 | 9.8 | 5 of 23 | 1123 |
+| Whisper small.en, processor (before) | 2.1 | 3.1 | 5.7 | 10 | 11.8 | 13.4 | 4 of 23 | 585 |
+| Whisper large-v3-turbo, NVIDIA card (before) | 0.6 | 5.2 | 1.0 | 15 | 0 | 11.2 | 1 of 23 | 434 |
+
+Parakeet Ultra is not first in every column. It is among the fastest, needs no graphics card, is not disturbed by a television, knows 25 European languages and has a free licence
+(CC BY 4.0). The nano model needs an unreleased version of its runtime and followed the television. Whisper stays for a person who chose it, and for other languages.
+
+While a person speaks, the words appear. A finished sentence waits 2.3 s, one that ends with "and" or "for the" 3.5 s, so a pause to think is no end. `voice/tidy.py` then removes "um",
+repeated starts and noise, and writes A T P as ATP and "report dot pdf" as report.pdf. It changes only what is certain. A sound without speech starts nothing. Below a certainty the text waits for the
+person: this catches 8 of 14 wrong sentences and stops 4 of 102 right ones. Through the real loop 49 of 54 commands came out exactly right, and two more after the last rule; three
+kept one wrong word. Two coughs were still written down and are now dropped. Smart Turn, a model that hears whether a turn is over, was tried and left out: it caught 5 of 22 early ends.
+
+## 2026-12-30: D228 Opening Zoro always leads to a window
+
+After an update the owner opened Zoro from the menu and nothing happened. The close button only hides the window, so the old version was
+still running. The new one found it, printed "already running" for a terminal that nobody saw, and ended.
+A second start now asks the running shell which version it is, with three more fixed words on the control socket. The same version shows its
+window. A different one quits when it is idle and the new one opens; with a task it shows its window and keeps working. A version from before these words, or
+one that does not answer, is closed only after a yes in a system dialog. Any start that fails without a terminal says so in a notification.
+The tests also found that a shell which was still starting could lose its socket to a second one; a lock file now orders starts and quits. On
+Windows a second start signals the running shell to show its window; a version change is not handled there.
+
+## 2026-12-30: D227 One command installs everything
+
+The owner wants a setup without steps. The installer now also gets missing system packages and the voice files, and opens the window at the
+end. It looks for the libraries themselves, not for package names, and does nothing when all are there. If some are missing it
+prints the exact command and runs only that one with `sudo`, on the person's own terminal; without a terminal, without `sudo` or on an unknown system it
+prints it as before. Everything else still runs without more rights. A refused password or a broken voice download does not end the installation.
+`--no-system`, `--no-voice` and `--no-start` turn the new parts off. This replaces "Zoro never installs them itself".
+
+## 2026-12-30: D226 Zoro sets its own keys on Hyprland
+
+People had to write four binds into a file before they could speak from anywhere, and nobody knew the key. Hyprland takes new keys while it
+runs, so the shell adds them at its start and removes them at its end. No file of the person is read or changed. A key that already does
+something is never taken. A reload of the settings forgets the keys, so Zoro listens for it and sets them again. Each key runs one of the four fixed words
+of the control socket, which can approve nothing. The key starts one small file instead of the whole program: 0.04 s instead of 0.7 s.
+
 ## 2026-12-30: D225 Grok Build and Antigravity as engines, over ACP
 
 People asked to use the plan they already pay for. Copying a login out of another program is out of the question, so

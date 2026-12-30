@@ -18,7 +18,9 @@ from zoro.shell.events import EventLog
 
 UI = Path(window_module.__file__).with_name("ui")
 # D80: font-src 'self' is the only addition, for the bundled OFL fonts.
-CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'"
+# D230: the person's own picture or clip comes over the bridge and is shown from memory (blob:).
+CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "
+CSP += "img-src 'self' data: blob:; media-src blob:; font-src 'self'"
 CODE = [
     "index.html",
     "app.js",
@@ -29,10 +31,15 @@ CODE = [
     "autonomy.js",
     "knights.js",
     "jobs.js",
+    "scene.js",
+    "looks.js",
+    "fonts.css",
+    "palettes.css",
 ]
+FONTS = ["figtree", "geist", "geistmono", "hanken", "newsreader"]
+LICENCES = ["OFL-Figtree.txt", "OFL-Geist.txt", "OFL-HankenGrotesk.txt", "OFL-Newsreader.txt"]
 BUNDLED = sorted(
-    [*CODE, "fonts/archivo.woff2", "fonts/jbmono.woff2"]
-    + ["fonts/OFL-Archivo.txt", "fonts/OFL-JetBrainsMono.txt"]
+    [*CODE, *(f"fonts/{name}.woff2" for name in FONTS), *(f"fonts/{name}" for name in LICENCES)]
 )
 NINE = ["approve", "cancel", "deny", "events", "hide", "quit", "resume", "submit", "take_over"]
 # Phase 4 adds mute (D32), quiet (D31) and wake_word (D33); none reaches an approval or a
@@ -59,6 +66,9 @@ THIRTY = sorted(
 )
 # D185 adds `job`: it starts and stops jobs beside the window's task and cannot answer a card.
 THIRTY = sorted([*THIRTY, "job"])
+# D230 adds two for the look: `look` opens the system's file dialog or drops the background,
+# `background` hands the chosen picture over in pieces. Neither touches a task.
+THIRTY = sorted([*THIRTY, "look", "background"])
 
 
 class Recorder:
@@ -394,12 +404,13 @@ def test_only_the_listed_ui_files_are_bundled():
 
 
 def test_fonts_are_local_woff2_with_their_licences():
-    css = (UI / "app.css").read_text(encoding="utf-8")
-    assert re.findall(r'url\("([^"]+)"\)', css) == ["fonts/archivo.woff2", "fonts/jbmono.woff2"]
-    for name in ("archivo.woff2", "jbmono.woff2"):
-        data = (UI / "fonts" / name).read_bytes()
+    css = "".join((UI / name).read_text(encoding="utf-8") for name in CODE if "css" in name)
+    found = re.findall(r'url\("([^"]+)"\)', css)
+    assert sorted(found) == [f"fonts/{name}.woff2" for name in FONTS]
+    for name in FONTS:
+        data = (UI / "fonts" / f"{name}.woff2").read_bytes()
         assert data[:4] == b"wOF2" and len(data) < 80_000
-    for name in ("OFL-Archivo.txt", "OFL-JetBrainsMono.txt"):
+    for name in LICENCES:
         assert "SIL Open Font License" in (UI / "fonts" / name).read_text(encoding="utf-8")
 
 

@@ -35,7 +35,7 @@ PROBE = """(() => {
   window.pywebview.api.submit(JSON.stringify({
     size: [innerWidth, innerHeight],
     message: seen('command'), conversation: seen('view-chat'), side: seen('side'),
-    font: document.fonts.check('800 20px Archivo'),
+    font: document.fonts.check('500 20px "Hanken Grotesk"'),
     mark: document.getElementById('rail-mark').dataset.state,
     wide: document.documentElement.scrollWidth > innerWidth,
     state: document.getElementById('state-text').textContent,

@@ -93,7 +93,7 @@ def test_the_cpu_fallback_is_said_with_its_reason(tmp_path, monkeypatch):
         def wake_unavailable(self, text):
             pass
 
-    fake = types.SimpleNamespace(WhisperEngine=Engine, KokoroEngine=Engine)
+    fake = types.SimpleNamespace(WhisperEngine=Engine, KokoroEngine=Engine, ParakeetEngine=Engine)
     monkeypatch.setattr(loader, "cuda_problem", lambda: Engine.problem)
     monkeypatch.setitem(sys.modules, "zoro.voice.engines", fake)
     monkeypatch.setattr(models, "problems", lambda root, files: [])
@@ -120,6 +120,8 @@ def test_push_to_talk_from_the_socket_never_approves(tmp_path, monkeypatch):
     """`zoro-shell --voice` only presses/releases the talk control; it carries no decision."""
     from zoro.shell import unix_instance
 
-    assert unix_instance.COMMANDS == frozenset({"toggle", "quick", "voice", "stop"})
+    assert unix_instance.COMMANDS == frozenset(
+        {"toggle", "quick", "voice", "stop", "version", "show", "replace"}
+    )
     source = Path(unix_instance.__file__).read_text()
     assert "approve" not in source.replace("no approval", "").replace("never approves", "")
