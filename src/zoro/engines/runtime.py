@@ -54,7 +54,7 @@ from zoro.intelligence.generative.base import GenerativeModelProvider
 from zoro.intelligence.generative.writing import WRITING
 from zoro.policy.approvals import resolve_target
 from zoro.policy.risk import ActionRisk
-from zoro.tools.base import ToolCall, lean
+from zoro.tools.base import ToolCall, ToolSpec, lean
 
 ENGINE_RULES = (
     " Zoro itself shows the person each change and asks; never ask for permission in text, just "
@@ -150,6 +150,7 @@ class EngineRuntime(AgentRuntime):
             tools=self.offers,
             call=call,
             effort=self._chosen.effort,
+            every=self._every,
         )
         work.changed = lambda: running.tools_changed() if running is not None else _nothing()
         running: Running | None = None
@@ -197,8 +198,16 @@ class EngineRuntime(AgentRuntime):
         self._tell(problem)
 
     def offers(self) -> list[ToolOffer]:
+        return self._offered(self.tools.specs())
+
+    def _every(self) -> list[ToolOffer]:
+        now = self.tools.specs()
+        more = self.tools.all if isinstance(self.tools, OfferedRegistry) else []
+        return self._offered([*now, *(s for s in more if s not in now)])
+
+    def _offered(self, specs: list[ToolSpec]) -> list[ToolOffer]:
         out = []
-        for spec in self.tools.specs():
+        for spec in specs:
             arguments = done.offered(spec.name, lean(spec.arguments))
             assert isinstance(arguments, dict)
             reads = spec.risk == ActionRisk.READ
@@ -325,7 +334,8 @@ class _Work:
             if write is not None and not self.text.lstrip().casefold().startswith("cannot"):
                 write(_evidence(self.text)[0])
         elif isinstance(event, Spent):
-            self.whole.add(event.message)  # Told at the end of a message.
+            if event.whole:
+                self.whole.add(event.message)  # Told at the end of a message.
             event.usage.latency_ms = (perf_counter() - self.began) * 1000
             state.usage.append(event.usage)
             if not self.runtime._spend(event.usage):

@@ -28,10 +28,9 @@ from zoro.engines.base import (
     Uses,
     Writes,
 )
-from zoro.engines.toolserver import SERVER, ToolServer
-from zoro.isolation.ending import end_box
+from zoro.engines.program import BoxedProgram, around, ask, find
+from zoro.engines.toolserver import SERVER
 
-MAX_LINE = 16 * 1024 * 1024
 _PREFIX = f"mcp__{SERVER}__"
 _HOSTS = ("api.anthropic.com", "platform.claude.com", "claude.ai")
 _ENV = {
@@ -65,14 +64,6 @@ _LIMIT = re.compile(r"\b(usage|session|weekly|rate|5-hour|opus|sonnet) limit\b",
 _SIGN_IN = re.compile(r"/login|not logged in|authenticat|OAuth", re.IGNORECASE)
 
 
-def _is_program(path: Path) -> bool:
-    try:
-        with path.open("rb") as file:
-            return file.read(4) == b"\x7fELF"
-    except OSError:
-        return False
-
-
 class ClaudeCode:
     id = "claude-code"
     name = "Claude Code"
@@ -96,18 +87,7 @@ class ClaudeCode:
         return _PREFIX + tool.replace(".", "_")
 
     def find(self) -> Path | None:
-        """The program itself. Start scripts of the system are followed to it; a script in the
-        person's home is passed over, because it would run outside the sandbox's view."""
-        if self._program is not None:
-            return self._program
-        for folder in os.environ.get("PATH", "").split(os.pathsep):
-            found = Path(folder or ".", "claude")
-            if not found.is_file() or not os.access(found, os.X_OK):
-                continue
-            real = found.resolve()
-            if _is_program(real) or real.is_relative_to("/usr"):
-                return real
-        return None
+        return self._program if self._program is not None else find("claude")
 
     def sign_in(self) -> list[str]:
         found = self.find()
@@ -144,25 +124,7 @@ class ClaudeCode:
         env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDECODE")}
         if not self._own_folder:  # The same folder that a job uses.
             env["CLAUDE_CONFIG_DIR"] = str(self._settings)
-        try:
-            process = await asyncio.create_subprocess_exec(
-                str(program),
-                *arguments,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-                env=env,
-            )
-        except OSError:
-            return ""
-        try:
-            async with asyncio.timeout(15):
-                out, _ = await process.communicate()
-        except TimeoutError:
-            process.kill()
-            await process.wait()
-            return ""
-        return out.decode("utf-8", "replace")
+        return await ask([str(program), *arguments], env)
 
     def _box(self, program: Path) -> confine.Box:
         env = dict(_ENV)
@@ -220,68 +182,15 @@ _BRIDGE = json.dumps(
 )
 
 
-class _Run:
+class _Run(BoxedProgram):
     """One warm program for one job."""
 
     def __init__(self, job: Job, box: confine.Box, command: list[str]):
-        self._job, self._box, self._argv = job, box, command
-        self._stack = contextlib.AsyncExitStack()
-        self._process: asyncio.subprocess.Process | None = None
-        self._tools: ToolServer | None = None
-        self._inside: confine.Inside | None = None
-        self._stopped = False
+        super().__init__(job, box, command, _BRIDGE)
         self._message = ""
 
-    async def open(self) -> None:
-        self._inside = await self._stack.enter_async_context(confine.boxed(self._box, _BRIDGE))
-        socket = self._inside.root / "tools.sock"
-        self._tools = await self._stack.enter_async_context(ToolServer(self._job, socket))
-        line = confine.command(self._box, self._inside.root, self._inside.work, self._argv)
-        self._process = await asyncio.create_subprocess_exec(
-            *line,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            limit=MAX_LINE,
-            env={},
-            start_new_session=True,
-        )
-        self._inside.watch.alarm = self._kill
-        if self._inside.watch.left or self._inside.watch.moved:
-            self._kill()  # Before there was anything to stop.
-
-    def _kill(self) -> None:
-        if self._process is not None:
-            end_box(self._process)
-
     async def send(self, text: str) -> None:
-        assert self._process is not None and self._process.stdin is not None
-        message = {"type": "user", "message": {"role": "user", "content": text}}
-        try:
-            self._process.stdin.write(json.dumps(message).encode() + b"\n")
-            await self._process.stdin.drain()
-        except OSError:
-            pass  # It ended; `events` says so.
-
-    async def tools_changed(self) -> None:
-        if self._tools is not None:
-            await self._tools.changed()
-
-    async def stop(self) -> None:
-        """Nothing goes on after this: the sandbox's first process ends, and with it all others."""
-        if self._stopped:
-            return
-        self._stopped = True
-        self._kill()
-        if self._process is not None:
-            await self._process.wait()
-        if self._process is not None and self._process.stdin is not None:
-            self._process.stdin.close()
-        if self._process is not None and self._process.stdout is not None:
-            # What it still had to say is dropped, so that the pipe really ends.
-            with contextlib.suppress(TimeoutError, RuntimeError, OSError):
-                await asyncio.wait_for(self._process.stdout.read(), 2)
-        await self._stack.aclose()
+        await self._write({"type": "user", "message": {"role": "user", "content": text}})
 
     @property
     def problem(self) -> str | None:
@@ -337,7 +246,7 @@ class _Run:
             uses = [c for c in told["message"]["content"] if c.get("type") == "tool_use"]
             for use in uses:
                 if not str(use.get("name")).startswith(_PREFIX):
-                    return [_around(use.get("name"))]
+                    return [around(use.get("name"))]
         if kind == "result":
             return [self._result(told)]
         return []
@@ -348,7 +257,7 @@ class _Run:
         servers = [(s.get("name"), s.get("status")) for s in told.get("mcp_servers", [])]
         for name in [*told.get("tools", []), *(_PREFIX if n == SERVER else n for n, _ in servers)]:
             if not str(name).startswith(_PREFIX):
-                return [_around(name)]
+                return [around(name)]
         if any(status == "failed" for _, status in servers) or not servers:
             return [Refused("engine_no_tools", "The program could not reach Zoro's tools")]
         return []
@@ -362,7 +271,7 @@ class _Run:
             block = event["content_block"]
             if block.get("type") == "tool_use":
                 if not str(block.get("name")).startswith(_PREFIX):
-                    return [_around(block.get("name"))]
+                    return [around(block.get("name"))]
                 return [Uses(self._message, str(block["id"]))]
         if kind == "content_block_delta" and event["delta"].get("type") == "text_delta":
             return [Writes(str(event["delta"]["text"]))]
@@ -397,11 +306,3 @@ class _Run:
         if told.get("api_error_status") == 401 or _SIGN_IN.search(text):
             return Refused("engine_signed_out", "Sign in to Claude Code in its own window first")
         return Refused("engine_failed", "Claude Code stopped with an error")
-
-
-def _around(name: Any) -> Refused:
-    shown = re.sub(r"[^A-Za-z0-9_.-]", "", str(name))[:40] or "without a name"
-    return Refused(
-        "engine_around_zoro",
-        f"The program wanted a tool that is not Zoro's ({shown}), so Zoro stopped it",
-    )

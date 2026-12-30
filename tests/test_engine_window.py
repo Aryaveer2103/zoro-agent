@@ -4,11 +4,13 @@ import asyncio
 from types import SimpleNamespace
 
 import httpx
+import pytest
 from test_shell_core import Harness, write_then_finish
 
-from zoro.engines.base import EngineModel, EngineStatus
+from zoro.engines.base import EngineError, EngineModel, EngineStatus
 from zoro.engines.claude_code import ClaudeCode
 from zoro.intelligence.generative.hub import ModelHub
+from zoro.shell import core as core_module
 
 
 class Program(ClaudeCode):
@@ -51,8 +53,6 @@ async def test_the_picker_groups_models_and_says_what_to_do_next(tmp_path):
 
 
 async def test_the_sign_in_button_opens_the_vendors_own_command(tmp_path, monkeypatch):
-    from zoro.shell import core as core_module
-
     h = Harness(tmp_path, write_then_finish())
     await h.start()
     status = EngineStatus(installed=True)
@@ -95,3 +95,43 @@ async def test_a_scheduled_task_never_uses_a_subscription(tmp_path):
     assert "Scheduled tasks do not use a subscription" in h.texts()
     h.core.autonomy.service = None
     await h.stop()
+
+
+async def test_a_sign_in_that_cannot_start_says_why(tmp_path, monkeypatch):
+    h = Harness(tmp_path, write_then_finish())
+    await h.start()
+
+    def busy():
+        raise EngineError("engine_busy", "Grok Build is in a running task")
+
+    programs = {
+        "grok-build": SimpleNamespace(sign_in=busy),
+        "antigravity": Program(EngineStatus(installed=True)),
+    }
+    h.core._model_hub = SimpleNamespace(
+        engines=programs, view=lambda: {"selected": "x", "choices": []}
+    )
+    h.core.engine_sign_in("grok-build")
+    assert "is in a running task" in h.texts()
+    monkeypatch.setattr(core_module.shutil, "which", lambda _: None)
+    h.core.engine_sign_in("antigravity")
+    assert "zoro-models sign-in antigravity" in h.texts()
+    await h.stop()
+
+
+async def test_sign_in_from_a_terminal(monkeypatch, capsys):
+    from zoro import engines
+    from zoro.intelligence.generative import models_cli
+
+    ready = EngineStatus(installed=True, signed_in=True)
+
+    async def status():
+        return ready
+
+    one = SimpleNamespace(name="Grok Build", sign_in=lambda: ["/bin/true"], status=status)
+    monkeypatch.setattr(engines, "offered", lambda: {"grok-build": one})
+    assert await models_cli.run(["sign-in", "grok-build"]) == 0
+    assert "Grok Build is ready" in capsys.readouterr().out
+    for wrong in (["add", "grok-build"], ["sign-in", "groq"]):
+        with pytest.raises(SystemExit):
+            await models_cli.run(wrong)

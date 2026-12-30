@@ -55,6 +55,8 @@ PROVIDERS = (
     # D173: the person's own agent program, a whole assistant and never a plain model. No address
     # and no key: it signs in by itself.
     ProviderSpec("claude-code", "native", "", "engine", "static"),
+    ProviderSpec("grok-build", "native", "", "engine", "static"),  # D225
+    ProviderSpec("antigravity", "native", "", "engine", "static"),
 )
 BY_ID = {p.id: p for p in PROVIDERS}
 MAX_MODELS = 128

@@ -1,5 +1,24 @@
 # Architectural decisions
 
+## 2026-12-30: D225 Grok Build and Antigravity as engines, over ACP
+
+People asked to use the plan they already pay for. Copying a login out of another program is out of the question, so
+Zoro starts the vendor's unmodified program, as with Claude Code (D173), here over the Agent Client Protocol. The rules are the same:
+Zoro's tools only, Zoro's cards, a box with a gate to the vendor's hosts. The program asks its client before each tool; Zoro answers
+"once" for Zoro's own tools, because the person decides on the card behind it, and stops the task when it asks for or uses any other.
+
+Their settings folders hold hooks, plugins and rules that a program could change for the next task, and other sessions use them. So
+each gets a folder that only Zoro uses, with one sign-in of its own. Only the sign-in file stays in it. A link or a second name in
+its place is thrown away. A lock keeps two tasks from cleaning each other's folder.
+
+Differences found by running the real programs against a made-up model: Grok Build turns pictures into text, so it is not offered
+sight. Antigravity waits for minutes at a limit without a word, so three quiet minutes on the program's side end the task with that reason;
+waiting for the person or for a tool does not count. Both read the list of tools once, so they get the whole list and
+the model is told in words what opened. NOT MEASURED: any task with a real account.
+
+Found on the way: sight was offered only for model names without the provider before them, so ChatGPT, Gemini and Grok
+models chosen in the window never got pictures. Fixed, with a test on names as they are saved.
+
 ## 2026-12-30: D224 Zoro's browser does not take the keyboard away
 
 Found while the letter of the film was recorded: a new window gets the focus on Hyprland and Sway, so the visible browser took the

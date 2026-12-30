@@ -20,8 +20,10 @@ def test_registry_has_one_immutable_spec_per_provider():
         "lmstudio",
         "chatgpt",
         "claude-code",
+        "grok-build",
+        "antigravity",
     }
-    assert len(PROVIDERS) == 11
+    assert len(PROVIDERS) == 13
     for spec in PROVIDERS:
         assert spec.kind in ("native", "compatible")
         assert spec.auth_kind in ("none", "api_key", "oauth", "engine")

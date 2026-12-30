@@ -3,6 +3,12 @@
 The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow
 [Semantic Versioning](https://semver.org).
 
+## 1.0.0-alpha.8 (2026-12-30)
+
+- Use a Grok or Google plan through your own Grok Build or Antigravity program, like Claude Code. New, and tested without a real account.
+- `zoro-models sign-in` opens a program's own sign-in in a terminal.
+- ChatGPT, Gemini and Grok models chosen in the window can see pictures of a window again. They were taken for models without sight.
+
 ## 1.0.0-alpha.7 (2026-12-30)
 
 - A file that another program changed after Zoro read it is read again before Zoro answers or acts.

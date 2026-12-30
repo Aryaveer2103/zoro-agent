@@ -39,7 +39,7 @@ Installs $NAME for the current user. Usage: install.sh [options]
   --update          get the newest release (your data and settings stay)
   --uninstall       remove $NAME (your data stays; add --delete-data to remove it too)
   --from PATH       install from a folder or a .tar.gz on this computer instead of GitHub
-  --version TAG     install this release, for example v1.0.0-alpha.7
+  --version TAG     install this release, for example v1.0.0-alpha.8
   --no-window       only the terminal commands
   --no-browser      do not download the browser now
 EOF

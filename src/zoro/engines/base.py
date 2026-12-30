@@ -64,6 +64,9 @@ class Job:
     tools: Callable[[], list[ToolOffer]]
     call: Call
     effort: Literal["low", "medium", "high"] | None = None
+    # Every tool of the task, also those that are not described yet, for a program that reads the
+    # list only once.
+    every: Callable[[], list[ToolOffer]] | None = None
 
 
 # What a running engine reports, in order.
@@ -91,8 +94,11 @@ class Writes:
 
 @dataclass(frozen=True)
 class Spent:
+    """The end of a model message. `whole`: every use of a tool in it was told before this."""
+
     message: str
     usage: Usage
+    whole: bool = True
 
 
 @dataclass(frozen=True)

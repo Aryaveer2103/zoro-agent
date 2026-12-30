@@ -35,11 +35,23 @@ If you reach a usage limit, wait for the allowance to return or choose another a
 Relay continues only with models you put on its list. **Manage usage** opens the provider's page.
 **Sign out** disconnects Zoro. If sign-in expires, choose **Continue with ChatGPT** again.
 
-## Use your own Claude Code
+## Use your own subscription: Claude, Grok or Google
 
-If Claude Code is installed, Settings shows it with the next thing to do. **Sign in** opens the program's own
-sign-in in a terminal; Zoro does not see it. Then choose a `claude-code:` model under "Your subscriptions".
-It uses your plan and its limits. Anthropic's terms apply to you; [ENGINES.md](ENGINES.md) links them.
+| Your plan | Install its program | Then |
+| --- | --- | --- |
+| Claude | [Claude Code](https://code.claude.com/docs/en/setup) | Settings, Models, **Sign in**, choose a `claude-code:` model |
+| SuperGrok, X Premium+ | [Grok Build](https://x.ai/cli). Omarchy: `omarchy pkg add grok-cli` | the same, a `grok-build:` model |
+| Google | [Antigravity CLI](https://antigravity.google/docs/cli). Omarchy: `omarchy pkg add antigravity-cli` | the same, an `antigravity:` model |
+
+For Grok and Google the terminal shows a link: open it in your browser, sign in there, and follow what the terminal says.
+No terminal opens? Run `zoro-models sign-in grok-build` (or `antigravity`, `claude-code`). Grok Build and Antigravity are new
+here and were tested without a real account. For Zoro they need one sign-in of their own, also if you use them in a terminal already.
+
+
+If a program is installed, Settings shows it with the next thing to do. **Sign in** opens the program's own
+sign-in in a terminal; Zoro does not see it. The models are
+under "Your subscriptions".
+It uses your plan and its limits. The company's terms apply to you; [ENGINES.md](ENGINES.md) links them.
 Scheduled tasks and helpers need another model.
 
 ## Small things without a model
