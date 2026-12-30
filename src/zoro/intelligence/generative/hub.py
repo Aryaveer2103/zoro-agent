@@ -150,17 +150,16 @@ class ModelHub:
     @cached_property
     def engines(self) -> "dict[str, Engine]":
         """The person's own agent programs that Zoro may offer (docs/ENGINES.md)."""
-        from zoro.engines.claude_code import ClaudeCode
+        from zoro.engines import offered
 
-        found: list[Engine] = [ClaudeCode()]
-        return {engine.id: engine for engine in found}
+        return offered()
 
     async def engine_status(self) -> "dict[str, EngineStatus]":
         """Asks each program, and lists the models of those that are ready."""
-        told = {}
+        found = await asyncio.gather(*(e.status() for e in self.engines.values()))
+        told = dict(zip(self.engines, found, strict=True))
         for name, engine in self.engines.items():
-            told[name] = status = await engine.status()
-            if status.ready:
+            if told[name].ready:
                 for model in engine.models:
                     choice = ModelChoice.parse(f"{name}:{model}")
                     self._choices[choice.id] = choice

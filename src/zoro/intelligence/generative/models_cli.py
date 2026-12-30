@@ -10,6 +10,7 @@ from zoro.intelligence.generative.registry import PROVIDERS, ModelChoice
 from zoro.platform import PlatformUnavailable, System, current
 from zoro.platform.secrets import store_name
 
+_ENGINES = {p.id for p in PROVIDERS if p.auth_kind == "engine"}
 _FAILED = {
     System.WINDOWS: "Credential operation failed; use a Windows terminal and Credential Manager",
     System.LINUX: "Credential operation failed; unlock the Secret Service keyring and retry",
@@ -18,7 +19,7 @@ _FAILED = {
 
 async def run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="zoro-models")
-    parser.add_argument("command", choices=("add", "remove", "list", "purge"))
+    parser.add_argument("command", choices=("add", "remove", "list", "purge", "sign-in"))
     parser.add_argument("provider", nargs="?", choices=[p.id for p in PROVIDERS])
     parser.add_argument(
         "--base-url", help="Required for compatible; binds the key to this endpoint"
@@ -26,6 +27,8 @@ async def run(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command not in ("list", "purge") and args.provider is None:
         parser.error("add/remove require a provider")
+    if args.command == "sign-in" or args.provider in _ENGINES:
+        return await _engine(parser, args.command, args.provider)
     store = CredentialStore()
     try:
         if args.command == "purge":
@@ -39,6 +42,8 @@ async def run(argv: list[str] | None = None) -> int:
             for spec in PROVIDERS:
                 if spec.id == "compatible":
                     print("compatible: endpoint-specific; use --base-url")
+                elif spec.auth_kind == "engine":
+                    print(f"{spec.id}: your own program; zoro-models sign-in {spec.id}")
                 elif spec.auth_kind == "none":
                     print(f"{spec.id}: local, no key")
                 elif spec.auth_kind == "oauth":
@@ -72,6 +77,26 @@ async def run(argv: list[str] | None = None) -> int:
     except (CredentialError, getpass.GetPassWarning, EOFError):
         print(_FAILED.get(current(), "Credential operation failed"), file=sys.stderr)
         return 1
+
+
+async def _engine(parser: argparse.ArgumentParser, command: str, name: str) -> int:
+    """The vendor's own sign-in, here in this terminal. Zoro does not read what is shown."""
+    from zoro.engines import offered
+    from zoro.engines.base import EngineError
+
+    engine = offered().get(name)
+    if command != "sign-in" or engine is None:
+        parser.error(f"Use: zoro-models sign-in {name}, for a subscription program")
+    try:
+        start = engine.sign_in()
+    except EngineError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if start:
+        await (await asyncio.create_subprocess_exec(*start)).wait()
+    status = await engine.status()
+    print(status.next or f"{engine.name} is ready. Choose a {name}: model in Zoro.")
+    return 0 if status.ready else 1
 
 
 async def _chatgpt(store: CredentialStore, sign_in: bool) -> int:

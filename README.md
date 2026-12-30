@@ -65,7 +65,7 @@ answers, no tokens.
 
 | Kind | Works with |
 | --- | --- |
-| Subscriptions | ChatGPT, and Claude through [your own Claude Code](docs/ENGINES.md) |
+| Subscriptions | ChatGPT. Claude, Grok and Google through [your own Claude Code, Grok Build or Antigravity](docs/ENGINES.md); the last two are new and not yet tested with a real account |
 | API keys | OpenAI, Anthropic, Google, xAI, Groq, OpenRouter |
 | On your computer | Ollama, LM Studio |
 

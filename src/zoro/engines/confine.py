@@ -30,6 +30,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from zoro.background.folders import Folders
 from zoro.engines import orders
@@ -66,6 +67,16 @@ class Box:
     files: tuple[str, ...] = ()
     # Names of its locks while it renews its own sign-in (D189). It must be able to take them away.
     locks: re.Pattern[str] | None = None
+    # A folder that only Zoro uses for this program (D225). Nothing in it can reach the person's
+    # own sessions, so nothing is watched: all but the sign-in is thrown away before each use.
+    private: bool = False
+    home: Path | None = None  # The home inside the box, when it is not the person's.
+    at: str = ""  # Where in that home the settings folder appears.
+    given: tuple[tuple[str, str], ...] = ()  # Files of Zoro's in that home: name and content.
+
+    @property
+    def inside(self) -> Path:
+        return self.home / self.at if self.home is not None else self.settings
 
     def own(self, name: str) -> bool:
         return name in self.keep or (self.locks is not None and bool(self.locks.fullmatch(name)))
@@ -80,10 +91,9 @@ def available() -> str | None:
     return None
 
 
-def command(box: Box, sockets: Path, work: Path, argv: Sequence[str]) -> list[str]:
-    home = Path.home()
-    empty = sockets / "empty.json"
-    out = [BWRAP, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv"]
+def _system() -> list[str]:
+    """What every box starts from: the system's programs, read only, and no person's files."""
+    out = [BWRAP, "--unshare-all", "--die-with-parent", "--clearenv"]
     out += ["--unshare-user", "--disable-userns", "--cap-drop", "ALL", "--hostname", "zoro"]
     out += ["--ro-bind", "/usr", "/usr"]
     for name in ("bin", "sbin", "lib", "lib64"):
@@ -94,23 +104,29 @@ def command(box: Box, sockets: Path, work: Path, argv: Sequence[str]) -> list[st
             out += ["--ro-bind", str(path), str(path)]
     for name in _ETC:
         out += ["--ro-bind-try", f"/etc/{name}", f"/etc/{name}"]
-    out += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", str(home)]
+    return out + ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
+
+
+def command(box: Box, sockets: Path, work: Path, argv: Sequence[str]) -> list[str]:
+    home = box.home or Path.home()
+    empty = sockets / "empty.json"
+    out = [*_system(), "--new-session", "--tmpfs", str(home)]
     out += ["--dir", "/zoro", "--bind", str(work), "/zoro/work"]
     for name in ("net.sock", "tools.sock", "tools.json", "guest.py"):
         out += ["--ro-bind", str(sockets / name), f"/zoro/{name}"]
     out += ["--ro-bind", str(sockets / "passwd"), "/etc/passwd"]
     if not box.program.is_relative_to("/usr"):
         out += ["--ro-bind", str(box.program), str(box.program)]
-    out += ["--bind", str(box.settings), str(box.settings)]
-    for entry in sorted(box.settings.iterdir()):
-        if box.own(entry.name):
-            continue
-        if entry.is_dir():
-            out += ["--tmpfs", str(entry)]
-        elif entry.is_file():
-            out += ["--ro-bind", str(empty), str(entry)]
+    out += ["--bind", str(box.settings), str(box.inside)]
+    if box.private:
+        for name in box.folders:
+            out += ["--tmpfs", str(box.inside / name)]
+    else:
+        out += _covers(box, empty)
     for name in box.home_files:
         out += ["--ro-bind", str(empty), str(home / name)]
+    for number, (name, _) in enumerate(box.given):
+        out += ["--ro-bind", str(sockets / f"given{number}"), str(home / name)]
     env = {
         "HOME": str(home),
         "PATH": "/usr/bin",
@@ -125,6 +141,95 @@ def command(box: Box, sockets: Path, work: Path, argv: Sequence[str]) -> list[st
         out += ["--setenv", name, value]
     out += ["--chdir", "/zoro/work", "--"]
     return [*out, PYTHON, "-I", "/zoro/guest.py", "run", str(PORT), *argv]
+
+
+def _covers(box: Box, empty: Path) -> list[str]:
+    out = []
+    for entry in sorted(box.settings.iterdir()):
+        if box.own(entry.name):
+            continue
+        if entry.is_dir():
+            out += ["--tmpfs", str(entry)]
+        elif entry.is_file():
+            out += ["--ro-bind", str(empty), str(entry)]
+    return out
+
+
+# Keeps the terminal open when it did not work, so that the reason can be read.
+_WAIT = 'if "$@"; then exit 0; fi; echo; echo "Not signed in. Press Enter to close."; read -r _'
+
+
+def sign_in(box: Box, argv: Sequence[str]) -> list[str]:
+    """The vendor's own sign-in in a terminal, for a private folder: no home, no desktop and no
+    keyring, so that the program keeps its sign-in in the one file that a job can use too. The
+    network is open: the program must reach its vendor's sign-in, wherever that is."""
+    with _Hold(box.settings, alone=True):
+        _clean(box)
+    home = box.home or Path.home()
+    out = [*_system(), "--share-net", "--tmpfs", str(home)]
+    for name in ("/etc/resolv.conf", "/etc/hosts"):
+        if Path(name).exists():
+            out += ["--ro-bind", str(Path(name).resolve()), name]
+    if not box.program.is_relative_to("/usr"):
+        out += ["--ro-bind", str(box.program), str(box.program)]
+    out += ["--bind", str(box.settings), str(box.inside)]
+    env = {"HOME": str(home), "PATH": "/usr/bin", "LANG": "C.UTF-8", "TERM": "xterm-256color"}
+    for name, value in {**env, **box.env}.items():
+        out += ["--setenv", name, value]
+    return [*out, "--chdir", str(home), "--", "/usr/bin/sh", "-c", _WAIT, "sign-in", *argv]
+
+
+class _Hold:
+    """Who uses a private folder: many jobs at once, or one that cleans it."""
+
+    def __init__(self, folder: Path, alone: bool):
+        self._path, self._alone = folder.with_name(folder.name + ".lock"), alone
+        self._file: IO[str] | None = None
+
+    def __enter__(self) -> "_Hold":
+        if sys.platform == "win32":
+            raise OSError("Linux only")
+        import fcntl
+
+        self._path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        self._file = file = self._path.open("w")
+        try:
+            how = fcntl.LOCK_EX if self._alone else fcntl.LOCK_SH
+            fcntl.flock(file, how | (fcntl.LOCK_NB if self._alone else 0))
+        except OSError:
+            file.close()
+            raise EngineError("engine_busy", "Wait until its running task has ended") from None
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self._file is not None:
+            self._file.close()
+
+
+def signed_in(box: Box) -> bool:
+    """Only whether the file is there. Zoro never opens it."""
+    return any(_is_real(box.settings / name) for name in box.keep)
+
+
+def _is_real(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size > 2
+
+
+def _clean(box: Box) -> None:
+    """Throws away all but a real sign-in file. The folder is Zoro's own."""
+    box.settings.mkdir(parents=True, mode=0o700, exist_ok=True)
+    box.settings.chmod(0o700)
+    for entry in list(box.settings.iterdir()):
+        if entry.name in box.keep and _is_real(entry):
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
 
 
 Mark = tuple[int, int]
@@ -159,6 +264,12 @@ def _empty_lock(folder: Path, name: str) -> bool:
 
 
 def _prepare(box: Box) -> None:
+    if box.private:
+        with contextlib.suppress(EngineError), _Hold(box.settings, alone=True):
+            _clean(box)  # Not while another job uses it.
+        for name in box.folders:
+            (box.settings / name).mkdir(mode=0o700, exist_ok=True)
+        return
     for entry in sorted(box.settings.iterdir()):
         if entry.is_symlink() or not (entry.is_file() or entry.is_dir()):
             raise EngineError(
@@ -212,6 +323,18 @@ class Watch:
         self._folders.close()
         self.alarm = lambda: None
         self._compare(at_end=True)
+
+
+class _Unwatched:
+    """For a private folder: there is nothing of the person's in it to protect."""
+
+    def __init__(self) -> None:
+        self.left: list[str] = []
+        self.moved = False
+        self.alarm: Callable[[], None] = lambda: None
+
+    def close(self) -> None:
+        pass
 
 
 class Gate:
@@ -287,7 +410,7 @@ class Inside:
     root: Path  # Private folder with the sockets.
     work: Path  # The throwaway folder; the only place of the computer that can be written.
     gate: Gate
-    watch: Watch
+    watch: Watch | _Unwatched
 
 
 @asynccontextmanager
@@ -300,16 +423,35 @@ async def boxed(box: Box, tools_json: str) -> AsyncIterator[Inside]:
     if not box.settings.is_dir():
         raise EngineError("engine_signed_out", "Sign in with the program itself first")
     await asyncio.to_thread(_prepare, box)
+    hold = _Hold(box.settings, alone=False) if box.private else contextlib.nullcontext()
+    try:
+        with hold:
+            async with _inside(box, tools_json) as inside:
+                yield inside
+    finally:
+        if box.private:
+            await asyncio.to_thread(_prepare, box)
+
+
+@asynccontextmanager
+async def _inside(box: Box, tools_json: str) -> AsyncIterator[Inside]:
+    if sys.platform == "win32":
+        raise OSError("Linux only")
     root = await asyncio.to_thread(_private_folder)
     gate = Gate(box.hosts)
-    inside = Inside(root, root / "work", gate, Watch(box, Folders()))
+    inside = Inside(
+        root, root / "work", gate, _Unwatched() if box.private else Watch(box, Folders())
+    )
     server = None
     try:
         inside.work.mkdir()
         shutil.copyfile(Path(__file__).with_name("guest.py"), root / "guest.py")
         (root / "empty.json").write_text("{}")
         (root / "tools.json").write_text(tools_json)
-        user = f"user:x:{os.getuid()}:{os.getgid()}::{Path.home()}:/usr/bin/sh\n"
+        for number, (_, content) in enumerate(box.given):
+            (root / f"given{number}").write_text(content)
+        home = box.home or Path.home()
+        user = f"user:x:{os.getuid()}:{os.getgid()}::{home}:/usr/bin/sh\n"
         (root / "passwd").write_text(user)
         server = await asyncio.start_unix_server(gate.handle, root / "net.sock")
         yield inside

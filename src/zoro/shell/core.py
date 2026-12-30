@@ -37,7 +37,7 @@ from zoro.autonomy.spent import Spent
 from zoro.autonomy.unattended import LIMIT, MOST_PER_RUN, Pages, page_mark
 from zoro.background import window as waiting_window
 from zoro.contracts import exception_chain
-from zoro.engines.base import engine_of
+from zoro.engines.base import EngineError, engine_of
 from zoro.intelligence.generative.base import ProviderError
 from zoro.intelligence.generative.credentials import CredentialError
 from zoro.intelligence.generative.writing import WRITING
@@ -1177,13 +1177,15 @@ class ShellCore:
         """Opens the vendor's own sign-in in the person's terminal (D173). Zoro starts it and
         looks away: what is typed or shown there is never read. `name` picks from a fixed list."""
         engine = getattr(self._model_hub, "engines", {}).get(name)
-        command = engine.sign_in() if engine is not None else []
+        try:
+            command = engine.sign_in() if engine is not None else []
+        except EngineError as exc:
+            return self._refuse(str(exc))
         if not command:
             return self._refuse("Install that program from its own website first")
         terminal = shutil.which("xdg-terminal-exec")
         if terminal is None:
-            shown = " ".join([Path(command[0]).name, *command[1:]])
-            return self._refuse(f"Open a terminal and run: {shown}")
+            return self._refuse(f"Open a terminal and run: zoro-models sign-in {name}")
         self._spawn(self._engine_sign_in([terminal, *command]))
 
     async def _engine_sign_in(self, command: list[str]) -> None:

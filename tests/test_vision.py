@@ -83,6 +83,15 @@ async def test_a_model_that_cannot_see_gets_a_clear_refusal():
         ("qwen2.5-vl:7b", True),
         ("llama-3.3-70b-versatile", False),
         ("something-new", False),
+        # With the provider before it, as a choice is saved.
+        ("chatgpt:gpt-5.6", True),
+        ("google:gemini-3.8-flash", True),
+        ("xai:grok-4.6", True),
+        ("openrouter:google/gemini-3.5-flash", True),
+        ("claude-code:claude-opus-5-6", True),
+        ("antigravity:gemini-4-argon", True),
+        ("grok-build:grok-4.6", False),  # Its program turns pictures into text.
+        ("ollama:llama3.3:70b", False),
     ],
 )
 def test_only_models_known_to_see_are_shown_pictures(model, expected):

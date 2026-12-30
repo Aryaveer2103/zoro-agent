@@ -41,6 +41,7 @@ class ToolServer:
         self._server: asyncio.Server | None = None
         self._writers: set[asyncio.StreamWriter] = set()
         self._busy: set[asyncio.Task[None]] = set()
+        self.listed = asyncio.Event()  # The program has seen the tools.
 
     async def __aenter__(self) -> "ToolServer":
         if sys.platform == "win32":
@@ -124,6 +125,8 @@ class ToolServer:
         else:
             return await self._error(writer, number, -32601, "Unknown method")
         await self._write(writer, {"id": number, "result": result})
+        if method == "tools/list":
+            self.listed.set()
 
     async def _call(self, params: dict[str, Any]) -> dict[str, Any]:
         name, arguments = params.get("name"), params.get("arguments", {})

@@ -1700,7 +1700,7 @@ wheels = [
 
 [[package]]
 name = "zoro-agent"
-version = "1.0.0a7"
+version = "1.0.0a8"
 source = { editable = "." }
 dependencies = [
     { name = "comtypes", marker = "sys_platform == 'win32'" },
