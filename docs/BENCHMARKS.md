@@ -90,6 +90,23 @@ tasks may go less well.
 Claude Code used about 1.9 to 2.7 times the tokens of Zoro's own loop on the same tasks. It is another model as well, so
 this is not a clean comparison of the two loops.
 
+## Using a large app window
+
+```bash
+uv run python scripts/bench_large_window.py --runs 20 [--small]
+```
+
+A test window with about 1,500 controls, 400 of them in view, in a private desktop. The time is one approved step with every check
+before it, until its effect was read back from the window. Median of 20 runs, on one laptop:
+
+| | alpha.5 | alpha.6 |
+| --- | ---: | ---: |
+| Press a button | 972 ms | 171 ms (slowest 441) |
+| Fill a field | 974 ms | 170 ms |
+| Type | 1,628 ms | 203 ms |
+| Click with the pointer | 1,098 ms | 208 ms |
+| Press a button in a small window (35 controls) | 314 ms | 91 ms |
+
 ## A learned shortcut against the model that taught it
 
 ```bash
